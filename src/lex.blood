@@ -16,6 +16,9 @@ priv struct WordRow {
     kind: Kind
 }
 
+/// More open brackets than this are refused.
+priv const MAX_BRACKETS: u64 = 4096
+
 priv const WORDS: [(str, Kind); 68] = [
     ("priv", Kind.Priv),
     ("fn", Kind.Fn),
@@ -797,12 +800,12 @@ pub fn lex(src: [u8], n: u64, mut out: Lexed) fails { SyntaxError } {
     out.odd.clear()
 
     out.plain_blanks = true
-    if out.tokens.cap() < n / 2 + 16 {
-        out.tokens.reserve(n / 2 + 16)
+    // Code has about six bytes per token. More room at once means fewer moves from file to file.
+    if out.tokens.cap() < n / 5 {
+        out.tokens.reserve(n / 2)
     }
-    if out.pairs.len() < n + 2 {
-        out.pairs = Vec.filled(n + 2, 0)
-        out.open = Vec.filled(n + 2, 0)
+    if out.open.is_empty() {
+        out.open = Vec.filled(MAX_BRACKETS + 2, 0)
     }
     // The end of the last token or comment, and what follows it so far.
     let end: u64 = 0
@@ -863,6 +866,10 @@ pub fn lex(src: [u8], n: u64, mut out: Lexed) fails { SyntaxError } {
         // Every token goes on top of the stack, but only an opening bracket stays there. A closing
         // one pairs with the bracket below it; the others write the pair of token 0 again.
         let index = tokens.len()
+        if index == out.pairs.len() {
+            let more: Vec<u32> = Vec.filled(index + 4096, 0)
+            out.pairs.append_copy(more)
+        }
         out.open[depth + 1] = index.to_u32()
         let closing: u64 = (head >> 6).to_u64()
         let opener = out.open[depth * closing].to_u64()
@@ -875,6 +882,9 @@ pub fn lex(src: [u8], n: u64, mut out: Lexed) fails { SyntaxError } {
         depth = depth
             + ((head >> 5) & 1).to_u64()
             - (if depth == 0 { 0 } else { closing })
+        if depth == MAX_BRACKETS {
+            fail wrong(lo, "this code is nested too deeply")
+        }
         if head & TAILS[src[end].to_u64()] != 0
             && (head != NEEDS_QUOTE || size == 1)
             || size > 8 && kind != .Word && kind != .Number
