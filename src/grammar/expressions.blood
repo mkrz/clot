@@ -655,7 +655,7 @@ pub fn Parser.head_takes_operand(p: Parser) -> bool {
             || p.kind() is .Assert
             || p.kind_at(2) is .Number && !starts_line(p.tokens[p.pos + 2])
     }
-    if next.kind is .Is | .As {
+    if next.kind is .Is {
         return false
     }
     if next.kind is .OrOr {
