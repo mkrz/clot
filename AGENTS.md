@@ -6,6 +6,7 @@ clot is a formatter for Blood, written in Blood. `README.md` says what it does.
 
 | Task | Command |
 | --- | --- |
+| Fetch the dependencies, once | `blood pkg fetch` |
 | Type-check, lint, test | `blood check && blood lint && blood test` |
 | Build | `blood build --release -o target/clot` |
 | Format this repo | `target/clot` |

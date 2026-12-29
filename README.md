@@ -34,6 +34,7 @@ Or download a binary from [GitHub Releases](https://github.com/mkrz/clot/release
 To build from source, run this in the repository root with [Blood 0.0.25](https://github.com/anomalyco/blood/releases/tag/v0.0.25) and Clang 16 or newer.
 
 ```sh
+blood pkg fetch
 blood build --release -o clot
 ```
 
