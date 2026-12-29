@@ -71,9 +71,9 @@ pub fn pulse(beats: u64, seconds: u64) -> u64 {
 
 | Task | blood-fmt 0.1.0 | clot, one core | clot, all cores |
 | --- | ---: | ---: | ---: |
-| Check unformatted code | 22.7 s | 2.6 s (8.6×) | 0.44 s (51×) |
-| Check formatted code | 12.2 s | 3.4 s (3.6×) | 0.47 s (26×) |
-| Format and write | 63.1 s | 4.9 s (13×) | 0.62 s (101×) |
+| Check unformatted code | 17.5 s | 2.0 s (8.9×) | 0.21 s (82×) |
+| Check formatted code | 6.9 s | 2.0 s (3.4×) | 0.22 s (32×) |
+| Format and write | 41.7 s | 4.0 s (10×) | 0.50 s (84×) |
 
 Median wall time on the [public Blood repository](https://github.com/anomalyco/blood): 6,248 files, 4.35 million lines, 218 MB, on a Threadripper 1920X with 20 threads. For the second row, each formatter checks its own output. In the last row, part of blood-fmt’s time goes into flushing every file to disk, which clot leaves to the system. Run [tools/bench.sh](tools/bench.sh) to measure your own code.
 
