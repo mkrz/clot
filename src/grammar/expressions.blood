@@ -252,7 +252,9 @@ pub fn Parser.attached(
                     break
                 }
                 let after = p.kind_at(2)
+                // A `.Name` at the start of a line would be a new value, so no break there.
                 let may_call = after is .LParen | .Lt | .LBrace
+                    && p.tokens[p.pos + 1].flags & UPPER == 0
                 let mark = Mark {
                     op: 0
                     slot: 0
@@ -647,6 +649,12 @@ pub fn Parser.head_takes_operand(p: Parser) -> bool {
     if next.kind is .Is | .As {
         return false
     }
+    if p.kind() is .Assert
+        && next.kind is .LBrace | .Pipe | .OrOr | .For | .While | .Move
+            | .Return | .Break | .Continue
+    {
+        return false
+    }
     next.kind.is_name()
         || next.kind is .Number | .Text | .Bytes | .CText | .Char | .Minus
             | .Bang | .Tilde | .LParen
@@ -915,6 +923,7 @@ pub fn Parser.list(mut p: Parser) fails { SyntaxError } {
 
 @overflow(wrap)
 pub fn Parser.only_numbers(p: Parser, end: u64) -> bool {
+    let count: u64 = 0
     let i = p.pos
     while i < end {
         let t = p.tokens[i]
@@ -923,9 +932,12 @@ pub fn Parser.only_numbers(p: Parser, end: u64) -> bool {
         {
             return false
         }
+        if t.kind is .Number | .Char {
+            count += 1
+        }
         i += 1
     }
-    end - p.pos > 4
+    count >= 3
 }
 
 /// `for x in xs if y` after a list's item.

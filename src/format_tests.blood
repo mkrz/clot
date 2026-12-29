@@ -242,6 +242,7 @@ test "separators stay where the next line would join in" {
                 _ => false
             }
             let c = a < b;
+            x
             d > (e)
         }
         fn g() -> P {
@@ -252,6 +253,31 @@ test "separators stay where the next line would join in" {
         }
 
         """)?
+}
+
+test "names like try, fail and assert stay names" {
+    assert_stays("""
+        const X: bool = assert;
+        const Y: bool = false
+        fn f(try: i64, fail: i64, assert: u64) {
+            let a = try
+                - x
+            let b = fail
+                | x
+            assert | 2
+        }
+
+        """)?
+}
+
+test "a chain never breaks before an upper-case call" {
+    let source = "fn f() { s.LongMethodName().LongMethodName().LongMethodName().LongMethodName().LongName() }"
+    assert formatted(source, Style {})?.lines().len() == 3
+}
+
+test "a short number list breaks the same way twice" {
+    assert formatted("const A: [i64; 2] = [-1, 2]", Style { line_width: 20 })?
+        == "const A: [i64; 2] = [\n    -1,\n    2,\n]\n"
 }
 
 test "tokens that would merge keep their space" {
@@ -269,7 +295,9 @@ test "tokens that would merge keep their space" {
 test "carriage returns inside a string stay and lone ones are refused" {
     let raw = "const A: str = r\"a\r\nb\"\r\n"
     assert formatted(raw, Style {})? == "const A: str = r\"a\r\nb\"\n"
+    assert_stays("const A: str = \"a\rb\"\n")?
     assert refusal("fn a() {}\rfn b() {}").contains("no line feed")
+    assert refusal("// a\rfn b() {}").contains("no line feed")
 }
 
 test "a byte order mark stays" {

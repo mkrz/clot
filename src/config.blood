@@ -116,6 +116,7 @@ priv fn ConfigReader.setting(
             while !(r.tokens[r.at].kind is .RBracket) {
                 let text = r.word()
                 if !text.starts_with("\"")
+                    || text.starts_with("\"\"\"")
                     || text.contains("\\")
                     || text.contains("$$")
                 {

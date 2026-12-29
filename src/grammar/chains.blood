@@ -40,10 +40,11 @@ pub fn Parser.mark_operator(mut p: Parser, level: u64) {
     let breaks = p.breaks
     let _ = p.slot()
     let op = p.ops.len()
-    // On one line, `a < b > (c)` would be a call with type arguments and an operator after a bare
-    // `return` its value. There the source's line break has to stay.
+    // On one line, `a < b > (c)` would be a call with type arguments, an operator after a bare
+    // `return` its value and `try - x` an operand. There the source's line break has to stay.
     let last = p.tokens[p.pos - 1].kind
     let stays = last is .Return | .Break
+        || last is .Try | .Fail && p.on_new_line()
         || p.kind() is .Lt && p.on_new_line() && p.type_args_at_cursor()
     if p.kind() is .Lt {
         p.last_less = p.pos

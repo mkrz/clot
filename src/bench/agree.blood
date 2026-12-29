@@ -79,10 +79,8 @@ fn once(
     mut f: clot.Formatter,
     source: std.bytes.Bytes,
 ) -> std.bytes.Bytes fails { Disagree } {
-    let n = source.len()
-    let padded = source.clone()
-    padded.resize(n + clot.PADDING, 0)
-    let changed = f.run(padded.view_of(), n, clot.Style {}, false) catch {
+    let copy = source.clone()
+    let changed = f.format(mut copy, clot.Style {}, false) catch {
         clot.SyntaxError { at, reason } => fail Disagree { why: "$at: $reason" }
     }
     if changed {

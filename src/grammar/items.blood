@@ -35,7 +35,7 @@ pub fn Parser.file(mut p: Parser) fails { SyntaxError } {
 /// The end of a one-line item: a `;` that goes away, a new line, `}` or the end of the file.
 pub fn Parser.item_line_end(mut p: Parser) fails { SyntaxError } {
     if p.kind() is .Semi {
-        p.drop_token()
+        p.semicolon()
     } else if !(p.kind() is .RBrace | .End) && !p.on_new_line() {
         fail p.expected("a new line")
     }

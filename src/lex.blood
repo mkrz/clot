@@ -781,6 +781,7 @@ priv fn mixed_gap(
         match src[i] {
             '\n' => gap = if gap < GAP_BLANKS + 3 { gap + 1 } else { gap }
             ' ' => {}
+            '\r' if src[i + 1] != '\n' => fail lone_return(i)
             '\t' | '\r' | 11 | 12 => out.plain_blanks = false
             _ => fail unknown_byte(src, i)
         }
@@ -901,6 +902,7 @@ pub fn lex(src: [u8], n: u64, mut out: Lexed) fails { SyntaxError } {
                 controls = controls || block.controls
             }
             if look.comment {
+                check_comment(src, lo, end)?
                 out.comments.push(Comment {
                     lo: lo.to_u32()
                     hi: trimmed(src, lo, end).to_u32()
@@ -972,6 +974,22 @@ priv fn bracket_error(
     }
     let opener = open[if unbalanced { depth + 1 } else { depth }].to_u64()
     wrong(tokens[opener].lo.to_u64(), "this bracket is never closed")
+}
+
+/// Blood ends a line at a carriage return, most editors only at a line feed. Outside of strings,
+/// one without the other is refused.
+@cold
+priv fn lone_return(at: u64) -> SyntaxError {
+    wrong(at, "this carriage return has no line feed after it")
+}
+
+@inline(always)
+@overflow(wrap)
+priv fn check_comment(src: [u8], lo: u64, hi: u64) fails { SyntaxError } {
+    let at = std.bytes.find_byte(src, lo, hi, '\r')
+    if at < hi && src[at + 1] != '\n' {
+        fail lone_return(at)
+    }
 }
 
 /// What a closer look found out about a token.

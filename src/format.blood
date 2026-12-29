@@ -30,29 +30,7 @@ pub fn Formatter.format(
     }
     source.resize(n + PADDING, 0)
     defer source.truncate(n)
-    if lone_return(source.view_of(), n) is .Some(at) {
-        fail SyntaxError {
-            at: at.to_u32()
-            reason: "this carriage return has no line feed after it"
-        }
-    }
     f.run(source.view_of(), n, style, check_only)?
-}
-
-/// The first `\r` without a `\n` after it. Blood ends a line there, most editors don't.
-@overflow(wrap)
-priv fn lone_return(source: [u8], n: u64) -> Option<u64> {
-    let at: u64 = 0
-    loop {
-        at = std.bytes.find_byte(source, at, n, '\r')
-        if at == n {
-            return .None
-        }
-        if source[at + 1] != '\n' {
-            return .Some(at)
-        }
-        at += 1
-    }
 }
 
 /// The largest file, in bytes: offsets are 32 bits wide.

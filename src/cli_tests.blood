@@ -65,6 +65,7 @@ test "a config problem names its line" {
     assert config_problem("Package {}") == "1: expected `Clot {`"
     assert config_problem("Clot { use_tabs: true indent_width: 2 }").ends_with("a comma or a new line")
     assert config_problem("Clot { ignore: [r\"a\"] }").contains("plain quotes")
+    assert config_problem("Clot { ignore: [\"\"\"\n    a\n    \"\"\"] }").contains("plain quotes")
     assert config_problem("Clot {") == "1: this bracket is never closed"
 }
 
