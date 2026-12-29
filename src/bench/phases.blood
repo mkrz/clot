@@ -1,0 +1,36 @@
+/// Times each phase over a list of files, all read first: `phases LIST [ROUNDS]`.
+namespace clot.bench
+
+pub fn main() -> u8 fails { std.sys.IoError } {
+    provide { std.sys.Host } {
+        let args = std.os.args()
+        let list = std.sys.Fs.read_text(args[0]) ?? ""
+        let rounds = if args.len() > 1 { std.num.parse_u64(args[1]) ?? 1 } else { 1 }
+        let sources: Vec<std.bytes.Bytes> = []
+        let total: u64 = 0
+        for path in list.lines() {
+            let buf = std.bytes.Bytes.new()
+            std.sys.Fs.read_into(path, mut buf)?
+            total += buf.len()
+            buf.resize(buf.len() + clot.PADDING, 0)
+            sources.push(move buf)
+        }
+        let best: [u64; 3] = [std.u64.MAX; 3]
+        for round in 0..rounds {
+            let f = clot.Formatter.new()
+            let spent: [u64; 3] = [0; 3]
+            for source in sources {
+                let times = f.timed(source.view_of(), source.len() - clot.PADDING) catch { _ => continue }
+                for i in 0..3 {
+                    spent[i] += times[i]
+                }
+            }
+            for i in 0..3 {
+                best[i] = std.num.min(best[i], spent[i])
+            }
+        }
+        let sum = best[0] + best[1] + best[2]
+        std.sys.Stdio.eprintln("${total / 1_000_000} MB: lex ${best[0] / 1_000_000} ms, parse ${best[1] / 1_000_000} ms, print ${best[2] / 1_000_000} ms, ${total * 1000 / sum} MB/s")
+    }
+    0
+}

@@ -129,15 +129,19 @@ pub enum Kind {
 
 /// A comment stands between this token and the one before it.
 pub const HAS_COMMENT: u8 = 1
-/// The token touches the one before it: no space, line break or comment between them.
-pub const TOUCHES: u8 = 2
 /// A word that starts with `A`..`Z`.
 pub const UPPER: u8 = 4
 /// The token's width isn't its byte length: it spans lines or holds non-ASCII text.
 /// `Lexed.odd` has its real widths.
 pub const ODD: u8 = 8
 
-/// One token. `nl` counts the line breaks since the previous token or comment, up to 3.
+/// `Token.gap`: nothing, one space or other blanks on the same line.
+pub const GAP_NONE: u8 = 0
+pub const GAP_SPACE: u8 = 1
+pub const GAP_BLANKS: u8 = 2
+
+/// One token. `gap` is what the source has before it, after the previous token or comment: one of
+/// the `GAP_` values, or `GAP_BLANKS` plus the number of line breaks, up to 3.
 /// `pair` is the index of the closing bracket when this token opens one.
 @derive(Copy)
 pub struct Token {
@@ -145,7 +149,7 @@ pub struct Token {
     pub hi: u32
     pub pair: u32
     pub kind: Kind
-    pub nl: u8
+    pub gap: u8
     pub flags: u8
 }
 
@@ -154,7 +158,7 @@ pub struct Token {
 pub struct Comment {
     pub lo: u32
     pub hi: u32
-    pub nl: u8
+    pub gap: u8
 }
 
 /// The widths of a token flagged `ODD`: its first and last line in characters.
@@ -192,4 +196,17 @@ pub fn Kind.is_name(k: Kind) -> bool {
 @inline(always)
 pub fn Kind.is_member(k: Kind) -> bool {
     k is .Word | .Number || (k >= .Wild && !(k is .Mut | .Move | .Wild))
+}
+
+/// Whether nothing stands between this token and the one before it.
+@inline(always)
+pub fn Token.touches(t: Token) -> bool {
+    t.gap == GAP_NONE
+}
+
+/// How many line breaks a `gap` value stands for.
+@inline(always)
+@overflow(wrap)
+pub fn line_breaks(gap: u8) -> u64 {
+    if gap > GAP_BLANKS { (gap - GAP_BLANKS).to_u64() } else { 0 }
 }

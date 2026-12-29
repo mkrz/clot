@@ -8,6 +8,10 @@ pub struct Formatter {
     priv printer: Printer = Printer {}
 }
 
+pub fn Formatter.new() -> Formatter {
+    Formatter {}
+}
+
 /// Formats `src[..n]`, which `PADDING` zero bytes must follow. Returns whether the result differs;
 /// `Formatter.result` then holds it, unless `check_only` asked for the answer alone.
 pub fn Formatter.run(mut f: Formatter, src: [u8], n: u64, style: Style, check_only: bool) -> bool fails { SyntaxError } {
@@ -40,4 +44,21 @@ pub fn format_text(text: str, style: Style) -> str fails { SyntaxError, std.Malf
     buf.resize(text.len() + PADDING, 0)
     let f = Formatter {}
     if f.run(buf.view_of(), text.len(), style, false)? { std.bytes.to_str(f.result())? } else { text.clone() }
+}
+
+/// Like `Formatter.run` for a check, but returns the nanoseconds spent to lex, parse and print.
+pub fn Formatter.timed(mut f: Formatter, src: [u8], n: u64) -> [u64; 3] fails { SyntaxError } {
+    let start = std.perf.now_ns()
+    lex(src, n, mut f.found)?
+    let lexed = std.perf.now_ns()
+    std.mem.swap(mut f.found.tokens, mut f.parser.tokens)
+    std.mem.swap(mut f.found.odd, mut f.parser.odd)
+    let parsed = try f.parse()
+    std.mem.swap(mut f.found.tokens, mut f.parser.tokens)
+    std.mem.swap(mut f.found.odd, mut f.parser.odd)
+    parsed?
+    let laid_out = std.perf.now_ns()
+    f.printer.start(n, true)
+    f.printer.print(src, n, f.found, f.parser.ops, Style {})
+    [lexed - start, laid_out - lexed, std.perf.now_ns() - laid_out]
 }

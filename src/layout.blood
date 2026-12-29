@@ -13,24 +13,32 @@ priv const OP_DROP: u64 = 3
 priv const OP_COMMA: u64 = 4
 priv const OP_OPEN: u64 = 5
 priv const OP_SHIFT: u64 = 6
+priv const OP_KEEP: u64 = 7
 priv const OP_MASK: u64 = 15
 
 /// What stands between a token and the one before it. The `SOFT` ones turn into a line break when
-/// their group breaks.
+/// their group breaks. The odd ones are one space otherwise.
 priv const TIGHT: u64 = 0
 priv const SPACE: u64 = 1 << 4
 priv const SOFT: u64 = 2 << 4
 priv const SOFT_SPACE: u64 = 3 << 4
 /// Between two items of a group: like `SOFT_SPACE`, and a broken group keeps one blank line.
-priv const SOFT_ITEM: u64 = 4 << 4
+priv const SOFT_ITEM: u64 = 5 << 4
 /// Between numbers and `|` alternatives: breaks only when the next one doesn't fit. The step's
 /// upper bits hold how wide that one is.
-priv const FILL: u64 = 5 << 4
+priv const FILL: u64 = 7 << 4
 priv const FILL_SHIFT: u64 = 8
-priv const HARD: u64 = 6 << 4
+priv const HARD: u64 = 8 << 4
 /// Between statements and items: keeps one blank line.
-priv const HARD_ITEM: u64 = 7 << 4
+priv const HARD_ITEM: u64 = 10 << 4
 priv const GAP_MASK: u64 = 15 << 4
+
+/// `OP_KEEP`: the source already has the next tokens as they look on one line. If they fit, take
+/// that many tokens as they are and skip the steps that lay them out.
+priv const KEEP_COMMA: u64 = 1 << 4
+priv const KEEP_TOKENS_SHIFT: u64 = 8
+priv const KEEP_STEPS_SHIFT: u64 = 36
+priv const KEEP_MAX: u64 = (1 << 28) - 1
 
 /// `OP_COMMA`: write it in a group that fits, in one that breaks, and whether the source has it.
 priv const COMMA_FLAT: u64 = 1 << 4
@@ -86,6 +94,15 @@ pub struct Group {
     odd_lines: u64
 }
 
+/// Tokens from one point on, while the parser reads them.
+@derive(Copy)
+pub struct Stretch {
+    op: u64
+    token: u64
+    breaks: u64
+    misfits: u64
+}
+
 /// A group that closed since the last possible line break, still waiting for its tail.
 @derive(Copy)
 pub struct Closed {
@@ -117,10 +134,14 @@ pub struct Parser {
     ops: Vec<u64> = []
     /// What goes before the next token.
     gap: u64 = TIGHT
+    /// `flush_gap` already wrote and counted it.
+    gap_counted: bool = false
     /// Characters written so far if every group fits.
     width: u64 = 0
     /// Line breaks no group can avoid, counted.
     breaks: u64 = 0
+    /// Tokens so far that the source spaces differently than one line would.
+    misfits: u64 = 0
     /// Widths at the first line end of every token that spans lines.
     odd_lines: Vec<u64> = []
     closed: Vec<Closed> = []
@@ -136,6 +157,8 @@ pub struct Parser {
     condition: u64 = 0
     /// The operator chain of an `if`, `while` or `match` header that the body's `{` still closes.
     header: Option<Group> = .None
+    /// The line that ends with the body's `{`.
+    line_head: Option<Stretch> = .None
 }
 
 @overflow(wrap)
@@ -148,8 +171,10 @@ pub fn Parser.start(mut p: Parser) {
     }
     p.ops.push(OP_NONE)
     p.gap = TIGHT
+    p.gap_counted = false
     p.width = 0
     p.breaks = 0
+    p.misfits = 0
     p.odd_lines.clear()
     p.closed.clear()
     p.marks.clear()
@@ -160,6 +185,7 @@ pub fn Parser.start(mut p: Parser) {
     p.quotes = 0
     p.condition = 0
     p.header = .None
+    p.line_head = .None
 }
 
 @inline(always)
@@ -183,7 +209,7 @@ pub fn Parser.on_new_line(p: Parser) -> bool {
 
 @inline(always)
 priv fn starts_line(t: Token) -> bool {
-    t.nl > 0 || t.flags & HAS_COMMENT != 0
+    t.gap > GAP_BLANKS || t.flags & HAS_COMMENT != 0
 }
 
 @cold
@@ -217,15 +243,16 @@ priv fn set_tail(mut ops: Vec<u64>, c: Closed, width: u64, last: u64) {
 @overflow(wrap)
 pub fn Parser.count_gap(mut p: Parser) {
     let gap = p.gap
+    let space = (gap >> 4) & 1
+    p.width += space
+    if p.tokens[p.pos].gap.to_u64() != space {
+        p.misfits += 1
+    }
     if gap >= SOFT {
         p.settle(0)
         if gap >= HARD {
             p.breaks += 1
-        } else if gap != SOFT {
-            p.width += 1
         }
-    } else if gap == SPACE {
-        p.width += 1
     }
 }
 
@@ -236,6 +263,7 @@ pub fn Parser.flush_gap(mut p: Parser) {
         p.count_gap()
         p.ops.push(OP_GAP | p.gap)
         p.gap = TIGHT
+        p.gap_counted = true
     }
 }
 
@@ -244,7 +272,10 @@ pub fn Parser.flush_gap(mut p: Parser) {
 @overflow(wrap)
 pub fn Parser.take(mut p: Parser) {
     let t = p.tokens[p.pos]
-    p.count_gap()
+    if !p.gap_counted {
+        p.count_gap()
+    }
+    p.gap_counted = false
     p.ops.push(OP_TOKEN | p.gap)
     p.gap = TIGHT
     if t.flags & (HAS_COMMENT | ODD) != 0 {
@@ -258,6 +289,7 @@ pub fn Parser.take(mut p: Parser) {
 @inline(never)
 @overflow(wrap)
 pub fn Parser.take_special(mut p: Parser, t: Token) {
+    p.misfits += 1
     if t.flags & HAS_COMMENT != 0 {
         p.breaks += 1
         p.settle(0)
@@ -298,7 +330,29 @@ pub fn Parser.drop_token(mut p: Parser) {
         p.settle(0)
     }
     p.ops.push(OP_DROP)
+    p.misfits += 1
     p.pos += 1
+}
+
+/// Starts a stretch of tokens that may already look right.
+@inline(always)
+pub fn Parser.begin(mut p: Parser) -> Stretch {
+    p.flush_gap()
+    Stretch { op: p.slot(), token: p.pos, breaks: p.breaks, misfits: p.misfits }
+}
+
+/// Ends the stretch: if the source has it as one line would, the printer can keep it whole.
+/// `comma` counts a comma that follows it on the line.
+@inline(always)
+@overflow(wrap)
+pub fn Parser.end(mut p: Parser, s: Stretch, comma: u64) {
+    if p.misfits != s.misfits || p.breaks != s.breaks || p.pos - s.token < 2 {
+        return
+    }
+    let steps = p.ops.len() - 1 - s.op
+    if steps <= KEEP_MAX {
+        p.ops[s.op] = OP_KEEP | comma | (p.pos - s.token) << KEEP_TOKENS_SHIFT | steps << KEEP_STEPS_SHIFT
+    }
 }
 
 /// Reserves a step that a chain may later turn into a group, a close or an indent.
@@ -375,9 +429,14 @@ pub fn Parser.comma(mut p: Parser, style: u64) {
             p.settle(0)
         }
         step |= COMMA_WRITTEN
+        if style & COMMA_FLAT == 0 || !p.tokens[p.pos].touches() {
+            p.misfits += 1
+        }
         p.pos += 1
     } else if style == 0 {
         return
+    } else if style & COMMA_FLAT != 0 {
+        p.misfits += 1
     }
     if style & COMMA_FLAT != 0 {
         p.width += 1

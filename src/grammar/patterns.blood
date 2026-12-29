@@ -24,14 +24,18 @@ pub fn Parser.pattern(mut p: Parser, braces: bool) fails { SyntaxError } {
 
 pub fn Parser.one_pattern(mut p: Parser, braces: bool) fails { SyntaxError } {
     match p.kind() {
-        .Wild | .Number | .Char | .Text | .True | .False => {
+        .Wild | .Text | .True | .False => {
             p.take()
             return
+        }
+        .Number | .Char => {
+            p.take()
+            return p.refuse_range()?
         }
         .Minus => {
             p.take()
             p.expect(.Number, "a number after `-`")?
-            return
+            return p.refuse_range()?
         }
         .LParen => {
             p.tuple_pattern(true)?
@@ -39,7 +43,7 @@ pub fn Parser.one_pattern(mut p: Parser, braces: bool) fails { SyntaxError } {
         }
         .Dollar => {
             p.splice()?
-            if p.kind() is .Dot && p.tokens[p.pos].flags & TOUCHES != 0 {
+            if p.kind() is .Dot && p.tokens[p.pos].touches() {
                 p.take()
                 if p.kind() is .Dollar { p.splice()? } else { p.member()? }
             }
@@ -66,6 +70,14 @@ pub fn Parser.one_pattern(mut p: Parser, braces: bool) fails { SyntaxError } {
     }
 }
 
+/// A `..` after a number would make a range pattern, even on the next line. Blood has none.
+@inline(always)
+pub fn Parser.refuse_range(p: Parser) fails { SyntaxError } {
+    if p.kind() is .Range | .RangeEq {
+        fail p.wrong("Blood has no range patterns; use a guard, or a comma before `..`")
+    }
+}
+
 @inline(always)
 pub fn Parser.member(mut p: Parser) fails { SyntaxError } {
     if !p.kind().is_member() {
@@ -76,7 +88,7 @@ pub fn Parser.member(mut p: Parser) fails { SyntaxError } {
 
 /// A pattern's path goes on only at a `.` that touches it.
 pub fn Parser.pattern_path_end(mut p: Parser) fails { SyntaxError } {
-    while p.kind() is .Dot && p.tokens[p.pos].flags & TOUCHES != 0 {
+    while p.kind() is .Dot && p.tokens[p.pos].touches() {
         p.take()
         p.member()?
     }
@@ -179,7 +191,13 @@ pub fn Parser.pattern_fields(mut p: Parser) fails { SyntaxError } {
                 p.pattern(true)?
             }
         }
-        p.field_end()?
+        if p.kind() is .Comma && p.kind_at(1) is .Range && p.tokens[p.pos - 1].kind is .Number | .Char {
+            // Without the comma, the number and `..` would read as a range.
+            p.comma(ALWAYS)
+            p.gap = SOFT_ITEM
+        } else {
+            p.field_end()?
+        }
     }
     p.ops.push(OP_SHIFT | DEDENT)
     p.gap_before_close(SOFT_SPACE)

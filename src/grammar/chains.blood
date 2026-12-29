@@ -40,7 +40,7 @@ pub fn Parser.mark_operator(mut p: Parser, level: u64) {
     p.take_spaced()
     if level == 6 || level == 10 {
         // `>=`, `>>` and `>>=` arrive as single tokens that touch.
-        while (p.kind() is .Gt | .Assign) && p.tokens[p.pos].flags & TOUCHES != 0 && p.tokens[p.pos - 1].kind is .Gt {
+        while (p.kind() is .Gt | .Assign) && p.tokens[p.pos].touches() && p.tokens[p.pos - 1].kind is .Gt {
             p.take()
         }
     }

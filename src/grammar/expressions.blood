@@ -98,10 +98,10 @@ pub fn Parser.coalesced(mut p: Parser, literals: bool, header: bool) -> Shape fa
             break
         }
         if k is .Gt && p.kind_at(1) is .Gt {
-            if p.kind_at(2) is .Assign && p.tokens[p.pos + 2].flags & TOUCHES != 0 {
+            if p.kind_at(2) is .Assign && p.tokens[p.pos + 2].touches() {
                 break
             }
-            if p.tokens[p.pos + 1].flags & TOUCHES != 0 {
+            if p.tokens[p.pos + 1].touches() {
                 level = 10
             }
         }
@@ -121,7 +121,7 @@ pub fn Parser.coalesced(mut p: Parser, literals: bool, header: bool) -> Shape fa
 /// A line that starts with a tight `-` or a closure's `|` is a new statement.
 @inline(always)
 pub fn Parser.starts_statement(p: Parser, k: Kind) -> bool {
-    if !(k is .Minus | .Pipe | .OrOr) || !p.on_new_line() || p.tokens[p.pos + 1].flags & TOUCHES == 0 {
+    if !(k is .Minus | .Pipe | .OrOr) || !p.on_new_line() || !p.tokens[p.pos + 1].touches() {
         return false
     }
     k is .Minus || (k is .Pipe && p.pipe_opens_closure())
@@ -162,7 +162,7 @@ pub fn Parser.pipe_opens_closure(p: Parser) -> bool {
 @inline(always)
 pub fn Parser.tests_pattern(p: Parser) -> bool {
     let next = p.tokens[p.pos + 1]
-    !p.on_new_line() || !(next.kind is .LParen && next.flags & TOUCHES != 0)
+    !p.on_new_line() || !(next.kind is .LParen && next.touches())
 }
 
 /// Prefix operators and one operand with everything attached to it.
@@ -232,7 +232,7 @@ pub fn Parser.attached(mut p: Parser, literals: bool) -> Shape fails { SyntaxErr
                 }
             }
             .Text => {
-                if !path || p.tokens[p.pos].flags & TOUCHES == 0 {
+                if !path || !p.tokens[p.pos].touches() {
                     break
                 }
                 p.take()
@@ -530,7 +530,7 @@ pub fn Parser.coalesced_operand(mut p: Parser, literals: bool) -> Shape fails { 
             return shape
         }
         p.take_spaced()
-        while p.kind() is .Gt | .Assign && p.tokens[p.pos].flags & TOUCHES != 0 && p.tokens[p.pos - 1].kind is .Gt {
+        while p.kind() is .Gt | .Assign && p.tokens[p.pos].touches() && p.tokens[p.pos - 1].kind is .Gt {
             p.take()
         }
         p.gap = SPACE
@@ -542,7 +542,7 @@ pub fn Parser.coalesced_operand(mut p: Parser, literals: bool) -> Shape fails { 
 pub fn Parser.head_takes_operand(p: Parser) -> bool {
     let next = p.tokens[p.pos + 1]
     if next.kind is .Dot {
-        return next.flags & TOUCHES == 0 && !starts_line(next)
+        return !next.touches() && !starts_line(next)
     }
     if next.kind is .Question {
         return p.kind_at(2) is .Number

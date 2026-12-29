@@ -78,6 +78,9 @@ pub fn Printer.start(mut w: Printer, src_len: u64, check_only: bool) {
     w.line_ended = false
 }
 
+/// The smallest `gap` value with an empty line in it.
+priv const BLANK_LINE: u8 = GAP_BLANKS + 2
+
 priv const BLANKS: [u8; 64] = b"                                                                "
 priv const TABS: [u8; 16] = b"\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t"
 
@@ -123,20 +126,20 @@ pub fn Printer.flush(mut w: Printer, src: [u8]) {
 /// Whether the source has exactly the decided gap before byte `lo`.
 @inline(always)
 @overflow(wrap)
-pub fn Printer.gap_matches(w: Printer, src: [u8], lo: u64, nl: u8, plain: bool) -> bool {
+pub fn Printer.gap_matches(w: Printer, src: [u8], lo: u64, gap: u8, plain: bool) -> bool {
     if lo - w.run_hi != w.breaks + w.spaces {
         return false
     }
     if w.breaks == 0 {
         return w.spaces == 0 || src[w.run_hi] == ' '
     }
-    plain && nl.to_u64() == w.breaks && src[w.run_hi] == '\n' && (w.breaks == 1 || src[w.run_hi + 1] == '\n')
+    plain && line_breaks(gap) == w.breaks && src[w.run_hi] == '\n' && (w.breaks == 1 || src[w.run_hi + 1] == '\n')
 }
 
 /// Puts the source bytes `lo..hi` after the decided gap.
 @inline(always)
-pub fn Printer.put(mut w: Printer, src: [u8], lo: u64, hi: u64, nl: u8, plain: bool, style: Style) {
-    if !w.gap_matches(src, lo, nl, plain) {
+pub fn Printer.put(mut w: Printer, src: [u8], lo: u64, hi: u64, gap: u8, plain: bool, style: Style) {
+    if !w.gap_matches(src, lo, gap, plain) {
         w.write_gap(src, style)
         w.run_lo = lo
     }
@@ -172,10 +175,8 @@ pub fn Printer.gap(mut w: Printer, src: [u8], found: Lexed, step: u64, style: St
         return
     }
     if gap < HARD && !(w.mode is .Broken) {
-        if gap != SOFT {
-            w.spaces = 1
-            w.column += 1
-        }
+        w.spaces = (gap >> 4) & 1
+        w.column += w.spaces
         return
     }
     if gap == FILL {
@@ -185,7 +186,7 @@ pub fn Printer.gap(mut w: Printer, src: [u8], found: Lexed, step: u64, style: St
             return
         }
     }
-    w.new_line((gap == HARD_ITEM || gap == SOFT_ITEM) && t.nl >= 2 && w.token > 0, style)
+    w.new_line((gap == HARD_ITEM || gap == SOFT_ITEM) && t.gap >= BLANK_LINE && w.token > 0, style)
 }
 
 @inline(never)
@@ -203,22 +204,22 @@ pub fn Printer.gap_with_comments(mut w: Printer, src: [u8], found: Lexed, gap: u
         while w.comment < found.comments.len() && found.comments[w.comment].lo < t.lo {
             let c = found.comments[w.comment]
             w.comment += 1
-            if first && c.nl == 0 && w.token > 0 && !w.line_ended {
+            if first && c.gap <= GAP_BLANKS && w.token > 0 && !w.line_ended {
                 w.breaks = 0
                 w.spaces = 1
             } else if first && w.token == 0 {
                 w.breaks = 0
                 w.spaces = 0
             } else {
-                w.new_line(c.nl >= 2 && (!first || keeps_blank || (at_close && gap >= SOFT)), style)
+                w.new_line(c.gap >= BLANK_LINE && (!first || keeps_blank || (at_close && gap >= SOFT)), style)
             }
-            w.put(src, c.lo.to_u64(), c.hi.to_u64(), c.nl, found.plain_blanks, style)
+            w.put(src, c.lo.to_u64(), c.hi.to_u64(), c.gap, found.plain_blanks, style)
             first = false
         }
     }
     w.indent = outer
     w.line_ended = false
-    w.new_line(t.nl >= 2 && !at_close, style)
+    w.new_line(t.gap >= BLANK_LINE && !at_close, style)
 }
 
 /// Copies one token.
@@ -226,7 +227,7 @@ pub fn Printer.gap_with_comments(mut w: Printer, src: [u8], found: Lexed, gap: u
 @overflow(wrap)
 pub fn Printer.take(mut w: Printer, src: [u8], found: Lexed, style: Style) {
     let t = found.tokens[w.token]
-    w.put(src, t.lo.to_u64(), t.hi.to_u64(), t.nl, found.plain_blanks, style)
+    w.put(src, t.lo.to_u64(), t.hi.to_u64(), t.gap, found.plain_blanks, style)
     w.token += 1
     if t.flags & ODD == 0 {
         w.column += (t.hi - t.lo).to_u64()
@@ -307,8 +308,10 @@ pub fn Printer.open(mut w: Printer, step: u64, next: u64, style: Style) {
 /// Prints the whole file. Afterwards `w.changed` says whether `w.out` differs from the source.
 @overflow(wrap)
 pub fn Printer.print(mut w: Printer, src: [u8], n: u64, found: Lexed, ops: [u64], style: Style) {
-    for i in 0..ops.len() {
+    let i: u64 = 0
+    while i < ops.len() {
         let step = ops[i]
+        i += 1
         match step & OP_MASK {
             OP_TOKEN => {
                 w.gap(src, found, step, style)
@@ -316,7 +319,7 @@ pub fn Printer.print(mut w: Printer, src: [u8], n: u64, found: Lexed, ops: [u64]
             }
             OP_GAP => w.gap(src, found, step, style)
             OP_COMMA => w.comma(src, found, step, style)
-            OP_OPEN => w.open(step, ops[i + 1], style)
+            OP_OPEN => w.open(step, ops[i], style)
             OP_SHIFT => {
                 if step & DEDENT != 0 {
                     w.indent -= 1
@@ -332,6 +335,18 @@ pub fn Printer.print(mut w: Printer, src: [u8], n: u64, found: Lexed, ops: [u64]
                 }
                 if step & (INDENT_ITEMS | DEDENT_ITEMS) != 0 && !(w.mode is .Hugged) {
                     w.indent = if step & INDENT_ITEMS != 0 { w.indent + 1 } else { w.indent - 1 }
+                }
+            }
+            OP_KEEP => {
+                let count = (step >> KEEP_TOKENS_SHIFT) & KEEP_MAX
+                let first = found.tokens[w.token]
+                let last = found.tokens[w.token + count - 1]
+                let width = (last.hi - first.lo).to_u64() + ((step >> 4) & 1)
+                if w.column + width <= style.line_width {
+                    w.put(src, first.lo.to_u64(), last.hi.to_u64(), first.gap, found.plain_blanks, style)
+                    w.column += (last.hi - first.lo).to_u64()
+                    w.token += count
+                    i += step >> KEEP_STEPS_SHIFT
                 }
             }
             OP_DROP => w.drop_token(src, found, style)

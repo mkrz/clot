@@ -26,6 +26,10 @@ pub fn Parser.open_brace(mut p: Parser) fails { SyntaxError } {
     } else {
         p.take()
     }
+    if p.line_head is .Some(line) {
+        p.line_head = .None
+        p.end(line, 0)
+    }
 }
 
 /// The condition or value in front of a block, and the space after it.
@@ -80,7 +84,9 @@ pub fn Parser.block_rest(mut p: Parser, style: BlockStyle) fails { SyntaxError }
 pub fn Parser.statements(mut p: Parser) fails { SyntaxError } {
     while !(p.kind() is .RBrace) {
         p.statement = p.pos
+        let line = p.begin()
         p.one_statement()?
+        p.end(line, 0)
         let ended = p.kind() is .Semi
         if ended {
             p.semicolon()
@@ -166,11 +172,13 @@ pub fn Parser.if_chain(mut p: Parser) fails { SyntaxError } {
     let group = p.open()
     let head: u64 = 0
     loop {
+        let line: Option<Stretch> = if style is .Open { .Some(p.begin()) } else { .None }
         p.take_then_space()
         let condition = p.condition
         p.condition = p.depth + 1
         p.header()?
         p.condition = condition
+        p.line_head = line
         p.block(style)?
         if head == 0 {
             head = p.body_width
@@ -302,7 +310,9 @@ pub fn Parser.arm(mut p: Parser) fails { SyntaxError } {
         p.take()
         return
     }
+    let value = p.begin()
     let _ = p.expr()?
+    p.end(value, 0)
 }
 
 // Closures.
