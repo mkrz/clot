@@ -1,0 +1,195 @@
+/// Tokens as the lexer writes them and the parser and printer read them.
+namespace clot
+
+/// What a token is. Operators that assign (`+=`) are one token; `>` is always a single token, so
+/// `>>` in `Vec<Vec<T>>` needs no splitting and the parser joins touching ones into a shift.
+@derive(Copy, Eq, Ord, Show)
+pub enum Kind {
+    End
+    Word
+    Number
+    Text
+    Bytes
+    CText
+    Char
+    Pin
+
+    LParen
+    RParen
+    LBracket
+    RBracket
+    LBrace
+    RBrace
+    Comma
+    Semi
+    Colon
+    Dot
+    At
+    Dollar
+    Question
+    Assign
+    OpAssign
+    Range
+    RangeEq
+    Ellipsis
+    Arrow
+    FatArrow
+    Lt
+    Gt
+    Plus
+    Minus
+    Star
+    Slash
+    Percent
+    Amp
+    Pipe
+    Caret
+    Bang
+    Tilde
+    EqEq
+    NotEq
+    LtEq
+    Shl
+    AndAnd
+    OrOr
+    Coalesce
+
+    Wild
+    Namespace
+    Priv
+    Fn
+    Struct
+    Enum
+    Const
+    Test
+    Requires
+    Ensures
+    View
+    Mut
+    Move
+    Let
+    If
+    Else
+    Match
+    Loop
+    For
+    Recur
+    Continue
+    While
+    Return
+    Break
+    Region
+    SelfValue
+    SelfType
+    True
+    False
+
+    Assert
+    Fail
+    Try
+    Provide
+    Scope
+    Fork
+    All
+    Race
+    Quote
+    RaceOk
+    WithTimeout
+
+    Dyn
+    Buf
+    Simd
+    StringType
+    Substring
+
+    Is
+    As
+    In
+    Where
+    From
+    Needs
+    Fails
+    Catch
+    Extern
+    Service
+    Layer
+    Bundle
+    Default
+    Trait
+    Impl
+    Type
+    Linear
+    Defer
+    Copy
+    Errdefer
+    Shareable
+    Pub
+    Prop
+}
+
+/// A comment stands between this token and the one before it.
+pub const HAS_COMMENT: u8 = 1
+/// The token touches the one before it: no space, line break or comment between them.
+pub const TOUCHES: u8 = 2
+/// A word that starts with `A`..`Z`.
+pub const UPPER: u8 = 4
+/// The token's width isn't its byte length: it spans lines or holds non-ASCII text.
+/// `Lexed.odd` has its real widths.
+pub const ODD: u8 = 8
+
+/// One token. `nl` counts the line breaks since the previous token or comment, up to 3.
+/// `pair` is the index of the closing bracket when this token opens one.
+@derive(Copy)
+pub struct Token {
+    pub lo: u32
+    pub hi: u32
+    pub pair: u32
+    pub kind: Kind
+    pub nl: u8
+    pub flags: u8
+}
+
+/// A `//` or `///` comment (or the `#!` line), without trailing spaces.
+@derive(Copy)
+pub struct Comment {
+    pub lo: u32
+    pub hi: u32
+    pub nl: u8
+}
+
+/// The widths of a token flagged `ODD`: its first and last line in characters.
+@derive(Copy)
+pub struct OddWidth {
+    pub first: u32
+    pub last: u32
+    pub lines: bool
+}
+
+/// Everything the lexer found in one file. Reused from file to file.
+pub struct Lexed {
+    pub tokens: Vec<Token> = []
+    pub comments: Vec<Comment> = []
+    pub odd: Vec<OddWidth> = []
+    /// Brackets still open while the lexer runs.
+    pub open: Vec<u32> = []
+    /// Whether spaces and line breaks are the only blanks between tokens.
+    pub plain_blanks: bool = true
+}
+
+/// Why a file can't be formatted, and the byte where that shows.
+pub struct SyntaxError {
+    pub at: u32
+    pub reason: str
+}
+
+/// Whether a word of this kind can name something without `r#`.
+@inline(always)
+pub fn Kind.is_name(k: Kind) -> bool {
+    k is .Word | .View || k >= .Assert
+}
+
+/// Whether a word of this kind can follow a `.`.
+@inline(always)
+pub fn Kind.is_member(k: Kind) -> bool {
+    k is .Word | .Number || (k >= .Wild && !(k is .Mut | .Move | .Wild))
+}

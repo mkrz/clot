@@ -1,0 +1,250 @@
+/// Patterns in `match`, `catch`, `let`, `for` and `is`.
+namespace clot
+
+/// One pattern or `A | B`. Without `braces`, a `{` after a variant may already be the body.
+pub fn Parser.pattern(mut p: Parser, braces: bool) fails { SyntaxError } {
+    p.enter()?
+    p.flush_gap()
+    let g = Group { op: p.slot(), width: p.width, breaks: p.breaks, odd_lines: p.odd_lines.len() }
+    p.one_pattern(braces)?
+    if p.kind() is .Pipe {
+        p.ops.push(OP_SHIFT | INDENT)
+        while p.kind() is .Pipe {
+            let op = p.ops.len()
+            let width = p.width
+            p.gap = FILL
+            p.take_then_space()
+            p.one_pattern(braces)?
+            p.set_fill(op, width)
+        }
+        p.close_with(g, DEDENT, 0, 0)
+    }
+    p.leave()
+}
+
+pub fn Parser.one_pattern(mut p: Parser, braces: bool) fails { SyntaxError } {
+    match p.kind() {
+        .Wild | .Number | .Char | .Text | .True | .False => {
+            p.take()
+            return
+        }
+        .Minus => {
+            p.take()
+            p.expect(.Number, "a number after `-`")?
+            return
+        }
+        .LParen => {
+            p.tuple_pattern(true)?
+            return
+        }
+        .Dollar => {
+            p.splice()?
+            if p.kind() is .Dot && p.tokens[p.pos].flags & TOUCHES != 0 {
+                p.take()
+                if p.kind() is .Dollar { p.splice()? } else { p.member()? }
+            }
+        }
+        .Dot => {
+            p.take()
+            p.member()?
+            p.pattern_path_end()?
+        }
+        .SelfType => {
+            p.take()
+            p.pattern_path_end()?
+        }
+        _ => {
+            p.name()?
+            p.pattern_path_end()?
+        }
+    }
+    if p.kind() is .LBrace && (braces || p.pattern_fields_follow()) {
+        p.gap = SPACE
+        p.pattern_fields()?
+    } else if p.kind() is .LParen && !p.on_new_line() {
+        p.tuple_pattern(false)?
+    }
+}
+
+@inline(always)
+pub fn Parser.member(mut p: Parser) fails { SyntaxError } {
+    if !p.kind().is_member() {
+        fail p.expected("a name after `.`")
+    }
+    p.take()
+}
+
+/// A pattern's path goes on only at a `.` that touches it.
+pub fn Parser.pattern_path_end(mut p: Parser) fails { SyntaxError } {
+    while p.kind() is .Dot && p.tokens[p.pos].flags & TOUCHES != 0 {
+        p.take()
+        p.member()?
+    }
+}
+
+/// `(a, b)`. In a bare tuple, a comma after a lone pattern means something; after a variant it
+/// doesn't.
+@overflow(wrap)
+pub fn Parser.tuple_pattern(mut p: Parser, bare: bool) fails { SyntaxError } {
+    p.take()
+    if p.kind() is .RParen {
+        p.take()
+        return
+    }
+    let g = p.open()
+    p.ops.push(OP_SHIFT | INDENT)
+    p.gap = SOFT
+    let count: u64 = 0
+    while !(p.kind() is .RParen) {
+        p.pattern(true)?
+        count += 1
+        if count == 1 && p.kind() is .RParen {
+            break
+        }
+        p.item_end(.RParen, bare && count == 1)?
+    }
+    p.ops.push(OP_SHIFT | DEDENT)
+    p.gap_before_close(SOFT)
+    p.take()
+    p.close_with(g, 0, 0, 0)
+}
+
+/// After an item in `(...)` or `[...]`: the comma and the gap to the next item. `lone_comma` says
+/// that a comma after the only item means something, as in `(a,)`.
+@inline(always)
+pub fn Parser.item_end(mut p: Parser, close: Kind, lone_comma: bool) fails { SyntaxError } {
+    let at_comma = p.kind() is .Comma
+    if p.kind() == close || (at_comma && p.kind_at(1) == close) {
+        p.comma(if lone_comma { ALWAYS } else { COMMA_BROKEN })
+        return
+    }
+    if !at_comma && !p.on_new_line() {
+        fail p.expected("`,`")
+    }
+    p.comma(ALWAYS)
+    p.gap = SOFT_ITEM
+}
+
+/// After an item in `{...}`: a broken list separates its items with line breaks alone.
+@inline(always)
+@overflow(wrap)
+pub fn Parser.field_end(mut p: Parser) fails { SyntaxError } {
+    let at_comma = p.kind() is .Comma
+    let next = if at_comma { p.pos + 1 } else { p.pos }
+    if p.tokens[next].kind is .RBrace {
+        p.comma(0)
+        return
+    }
+    if !at_comma && !p.on_new_line() {
+        fail p.expected("`,` or a new line")
+    }
+    p.comma(if p.goes_on(next) { ALWAYS } else { COMMA_FLAT })
+    p.gap = SOFT_ITEM
+}
+
+/// Whether the token at `at` would continue the line before it if only a line break stood between.
+@overflow(wrap)
+pub fn Parser.goes_on(p: Parser, at: u64) -> bool {
+    let next = p.tokens[at].kind
+    if next is .LParen {
+        return p.tokens[p.pos - 1].kind is .Continue
+    }
+    if next is .Dot {
+        let after = p.tokens[at + 1]
+        return !(after.kind is .LBrace || after.flags & UPPER != 0)
+    }
+    if next is .From {
+        return p.tokens[at + 1].kind is .LBrace
+    }
+    (next >= .Question && next <= .Coalesce && !(next is .Range | .Bang | .Tilde | .Ellipsis)) || next is .Is | .Fails | .LBrace | .Colon
+}
+
+/// `{ a, b: pat, .. }` after a variant.
+pub fn Parser.pattern_fields(mut p: Parser) fails { SyntaxError } {
+    p.take()
+    if p.kind() is .RBrace {
+        p.take()
+        return
+    }
+    let g = p.open()
+    p.ops.push(OP_SHIFT | INDENT)
+    p.gap = SOFT_SPACE
+    while !(p.kind() is .RBrace) {
+        if p.kind() is .Range {
+            p.take()
+        } else {
+            p.name()?
+            if p.kind() is .Colon {
+                p.take_then_space()
+                p.pattern(true)?
+            }
+        }
+        p.field_end()?
+    }
+    p.ops.push(OP_SHIFT | DEDENT)
+    p.gap_before_close(SOFT_SPACE)
+    p.take()
+    p.close_with(g, 0, 0, 0)
+}
+
+/// Whether the `{` after `is Variant` holds its fields and isn't the body: the token after the
+/// matching `}` tells.
+@overflow(wrap)
+pub fn Parser.pattern_fields_follow(p: Parser) -> bool {
+    let after = p.tokens[p.tokens[p.pos].pair.to_u64() + 1]
+    if after.kind is .AndAnd | .OrOr {
+        return true
+    }
+    let shape = p.brace_shape(p.pos)
+    if after.kind is .LBrace {
+        return !starts_line(after) || shape is .Fields || (shape is .Names && !p.on_new_line())
+    }
+    if after.kind is .Pipe {
+        return shape is .Fields | .Names
+    }
+    after.kind is .Is && p.in_condition(1) && shape is .Fields | .Names
+}
+
+/// Whether the parser stands directly in an `if` condition, `deeper` levels down.
+@inline(always)
+@overflow(wrap)
+pub fn Parser.in_condition(p: Parser, deeper: u64) -> bool {
+    p.condition != 0 && p.depth == p.condition + deeper
+}
+
+/// What the first tokens after a `{` say about it.
+@derive(Copy, Eq)
+pub enum BraceShape {
+    /// `{ a: .. }`, `{ a, .. }` or `{ .. }`.
+    Fields
+    /// `{ a }` or lines of single names.
+    Names
+    Other
+}
+
+@overflow(wrap)
+pub fn Parser.brace_shape(p: Parser, open: u64) -> BraceShape {
+    let i = open + 1
+    if p.tokens[i].kind is .RBrace {
+        return .Other
+    }
+    loop {
+        if p.tokens[i].kind is .RBrace {
+            return .Names
+        }
+        if p.tokens[i].kind is .Range {
+            return .Fields
+        }
+        if !p.tokens[i].kind.is_name() {
+            return .Other
+        }
+        let next = p.tokens[i + 1]
+        if next.kind is .Comma | .Colon {
+            return .Fields
+        }
+        if !(next.kind is .RBrace) && !starts_line(next) {
+            return .Other
+        }
+        i += 1
+    }
+}

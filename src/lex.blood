@@ -1,0 +1,644 @@
+/// The lexer: one pass over the bytes, sixteen at a time where runs can be long.
+namespace clot
+
+/// Zero bytes a caller appends to the source, so wide loads never leave the buffer.
+pub const PADDING: u64 = 64
+
+priv const WORD_SLOTS: u64 = 256
+priv const WORD_MIX: u64 = 0x9E37_79B9_7F4A_7C15
+
+/// A reserved or contextual word of up to 8 bytes, as its little-endian load.
+@derive(Copy)
+priv struct WordRow {
+    key: u64
+    kind: Kind
+}
+
+priv const WORDS: [(str, Kind); 66] = [
+    ("priv", Kind.Priv),
+    ("fn", Kind.Fn),
+    ("struct", Kind.Struct),
+    ("enum", Kind.Enum),
+    ("const", Kind.Const),
+    ("test", Kind.Test),
+    ("requires", Kind.Requires),
+    ("ensures", Kind.Ensures),
+    ("view", Kind.View),
+    ("mut", Kind.Mut),
+    ("move", Kind.Move),
+    ("let", Kind.Let),
+    ("if", Kind.If),
+    ("else", Kind.Else),
+    ("match", Kind.Match),
+    ("loop", Kind.Loop),
+    ("for", Kind.For),
+    ("recur", Kind.Recur),
+    ("continue", Kind.Continue),
+    ("while", Kind.While),
+    ("return", Kind.Return),
+    ("break", Kind.Break),
+    ("region", Kind.Region),
+    ("self", Kind.SelfValue),
+    ("Self", Kind.SelfType),
+    ("true", Kind.True),
+    ("false", Kind.False),
+    ("assert", Kind.Assert),
+    ("fail", Kind.Fail),
+    ("try", Kind.Try),
+    ("provide", Kind.Provide),
+    ("scope", Kind.Scope),
+    ("fork", Kind.Fork),
+    ("all", Kind.All),
+    ("race", Kind.Race),
+    ("quote", Kind.Quote),
+    ("race_ok", Kind.RaceOk),
+    ("dyn", Kind.Dyn),
+    ("buf", Kind.Buf),
+    ("simd", Kind.Simd),
+    ("String", Kind.StringType),
+    ("is", Kind.Is),
+    ("as", Kind.As),
+    ("in", Kind.In),
+    ("where", Kind.Where),
+    ("from", Kind.From),
+    ("needs", Kind.Needs),
+    ("fails", Kind.Fails),
+    ("catch", Kind.Catch),
+    ("extern", Kind.Extern),
+    ("service", Kind.Service),
+    ("layer", Kind.Layer),
+    ("bundle", Kind.Bundle),
+    ("default", Kind.Default),
+    ("trait", Kind.Trait),
+    ("impl", Kind.Impl),
+    ("type", Kind.Type),
+    ("linear", Kind.Linear),
+    ("defer", Kind.Defer),
+    ("copy", Kind.Copy),
+    ("errdefer", Kind.Errdefer),
+    ("pub", Kind.Pub),
+    ("prop", Kind.Prop),
+    ("_", Kind.Wild),
+    ("namespac", Kind.Word),
+    ("shareabl", Kind.Word),
+]
+
+@overflow(wrap)
+priv fn word_key(text: str) -> u64 {
+    let key: u64 = 0
+    let i: u64 = 0
+    while i < text.len() {
+        key |= text.byte(i).to_u64() << (i * 8)
+        i += 1
+    }
+    key
+}
+
+@inline(always)
+@overflow(wrap)
+priv fn word_slot(key: u64) -> u64 {
+    (key * WORD_MIX) >> 56
+}
+
+/// The word table: open addressing over 256 slots, built when `clot` is compiled.
+priv const WORD_TABLE: [WordRow; 256] = build_words()
+
+priv fn build_words() -> [WordRow; 256] {
+    let table: [WordRow; 256] = [WordRow { key: 0, kind: .Word }; 256]
+    for (text, kind) in WORDS {
+        let key = word_key(text)
+        let slot = word_slot(key)
+        while table[slot].key != 0 {
+            slot = (slot + 1) % WORD_SLOTS
+        }
+        table[slot] = WordRow { key, kind }
+    }
+    table
+}
+
+/// How many bytes from `at` belong to a word: letters, digits and `_`.
+@inline(always)
+@overflow(wrap)
+priv fn word_run(src: [u8], at: u64) -> u64 {
+    let end = at
+    loop {
+        let v = std.simd.u8x16.load(src, end)
+        let lower = v | std.simd.u8x16.splat(0x20)
+        let letter = std.simd.u8x16.wrapping_sub(lower, std.simd.u8x16.splat('a')) < std.simd.u8x16.splat(26)
+        let digit = std.simd.u8x16.wrapping_sub(v, std.simd.u8x16.splat('0')) < std.simd.u8x16.splat(10)
+        let under = v == std.simd.u8x16.splat('_')
+        let mask = std.simd.boolx16.bitmask(letter | digit | under)
+        if mask != 0xFFFF {
+            return end - at + (mask ^ 0xFFFF).trailing_zeros().to_u64()
+        }
+        end += 16
+    }
+}
+
+/// How many spaces stand at `at`.
+@inline(always)
+@overflow(wrap)
+priv fn space_run(src: [u8], at: u64) -> u64 {
+    let end = at
+    loop {
+        let v = std.simd.u8x16.load(src, end)
+        let mask = std.simd.boolx16.bitmask(v == std.simd.u8x16.splat(' '))
+        if mask != 0xFFFF {
+            return end - at + (mask ^ 0xFFFF).trailing_zeros().to_u64()
+        }
+        end += 16
+    }
+}
+
+/// The kind of the word at `at`, `len` bytes long.
+@inline(always)
+@overflow(wrap)
+priv fn word_kind(src: [u8], at: u64, len: u64) -> Kind {
+    if len > 8 {
+        return long_word_kind(src, at, len)
+    }
+    let key = std.bytes.load_u64_le(src, at) & (std.u64.MAX >> (64 - len * 8))
+    let slot = word_slot(key)
+    loop {
+        let row = WORD_TABLE[slot]
+        if row.key == key {
+            return row.kind
+        }
+        if row.key == 0 {
+            return .Word
+        }
+        slot = (slot + 1) & 255
+    }
+}
+
+priv fn long_word_kind(src: [u8], at: u64, len: u64) -> Kind {
+    if len == 9 {
+        let word = src[at..at + 9]
+        if std.bytes.eq(word, b"namespace") {
+            return .Namespace
+        }
+        if std.bytes.eq(word, b"shareable") {
+            return .Shareable
+        }
+        if std.bytes.eq(word, b"Substring") {
+            return .Substring
+        }
+    } else if len == 12 && std.bytes.eq(src[at..at + 12], b"with_timeout") {
+        return .WithTimeout
+    }
+    .Word
+}
+
+@inline(always)
+priv fn is_word_byte(b: u8) -> bool {
+    (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '_'
+}
+
+@inline(always)
+priv fn is_digit(b: u8) -> bool {
+    b >= '0' && b <= '9'
+}
+
+@cold
+priv fn wrong(at: u64, reason: str) -> SyntaxError {
+    SyntaxError { at: at.to_u32(), reason: reason.clone() }
+}
+
+/// The end of the number at `at`. After a `.` it is a tuple index and takes no fraction.
+@overflow(wrap)
+priv fn number_end(src: [u8], at: u64, after_dot: bool) -> u64 {
+    let end = at + word_run(src, at)
+    if src[at] == '0' && (src[at + 1] | 0x20 == 'x' || src[at + 1] | 0x20 == 'b' || src[at + 1] | 0x20 == 'o') {
+        return end
+    }
+    if !after_dot && src[end] == '.' && is_digit(src[end + 1]) {
+        end += 1 + word_run(src, end + 1)
+    }
+    let last = src[end - 1]
+    if (last == 'e' || last == 'E') && (src[end] == '+' || src[end] == '-') && is_digit(src[end + 1]) {
+        end += 1 + word_run(src, end + 1)
+    }
+    end
+}
+
+/// The end of a string, raw string, byte string or character that starts at `at`.
+priv fn quoted_end(src: [u8], at: u64, n: u64) -> u64 fails { SyntaxError } {
+    match src[at] {
+        '\'' => char_end(src, at, n)?
+        'r' => raw_end(src, at, n)?
+        'b' | 'c' => plain_end(src, at + 1, n)?
+        _ => {
+            if src[at + 1] == '"' && src[at + 2] == '"' {
+                block_end(src, at, n)?
+            } else {
+                text_end(src, at, n)?
+            }
+        }
+    }
+}
+
+@overflow(wrap)
+priv fn char_end(src: [u8], at: u64, n: u64) -> u64 fails { SyntaxError } {
+    let i = if src[at + 1] == '\\' { at + 3 } else { at + 2 }
+    while i < n && src[i] != '\'' && src[i] != '\n' {
+        i += 1
+    }
+    if i >= n || src[i] != '\'' {
+        fail wrong(at, "this character has no closing quote")
+    }
+    i + 1
+}
+
+@overflow(wrap)
+priv fn raw_end(src: [u8], at: u64, n: u64) -> u64 fails { SyntaxError } {
+    let quote = at + 1
+    while src[quote] == '#' {
+        quote += 1
+    }
+    let hashes = quote - at - 1
+    let i = quote + 1
+    loop {
+        i = if i < n { std.bytes.find_byte(src, i, n, '"') } else { n }
+        if i >= n {
+            fail wrong(at, "this raw string is never closed")
+        }
+        let count: u64 = 0
+        while count < hashes && src[i + 1 + count] == '#' {
+            count += 1
+        }
+        i += 1 + count
+        if count == hashes {
+            return i
+        }
+    }
+}
+
+/// A byte or C string: escapes, but no holes. `at` is its opening quote.
+@overflow(wrap)
+priv fn plain_end(src: [u8], at: u64, n: u64) -> u64 fails { SyntaxError } {
+    let i = at + 1
+    loop {
+        i = if i < n { std.bytes.find_byte2(src, i, n, '"', '\\') } else { n }
+        if i >= n {
+            fail wrong(at, "this string is never closed")
+        }
+        if src[i] == '"' {
+            return i + 1
+        }
+        i += 2
+    }
+}
+
+@overflow(wrap)
+priv fn text_end(src: [u8], at: u64, n: u64) -> u64 fails { SyntaxError } {
+    let i = at + 1
+    loop {
+        i = if i < n { std.bytes.find_byte3(src, i, n, '"', '\\', '$') } else { n }
+        if i >= n {
+            fail wrong(at, "this string is never closed")
+        }
+        if src[i] == '"' {
+            return i + 1
+        }
+        i = if src[i] == '$' && src[i + 1] == '{' { hole_end(src, i, n)? } else { i + 2 - dollar_alone(src, i) }
+    }
+}
+
+/// `$` takes the next byte with it only as `$$`; `\` always does.
+@inline(always)
+priv fn dollar_alone(src: [u8], at: u64) -> u64 {
+    if src[at] == '$' && src[at + 1] != '$' { 1 } else { 0 }
+}
+
+/// A `"""` string ends at the first `"""` that starts a line.
+@overflow(wrap)
+priv fn block_end(src: [u8], at: u64, n: u64) -> u64 fails { SyntaxError } {
+    let i = at + 3
+    loop {
+        i = if i < n { std.bytes.find_byte3(src, i, n, '"', '\\', '$') } else { n }
+        if i >= n {
+            fail wrong(at, "this block string is never closed")
+        }
+        if src[i] == '"' {
+            if src[i + 1] == '"' && src[i + 2] == '"' {
+                return i + 3
+            }
+            i += 1
+        } else if src[i] == '$' && src[i + 1] == '{' {
+            i = hole_end(src, i, n)?
+        } else {
+            i += 2 - dollar_alone(src, i)
+        }
+    }
+}
+
+/// The byte after the `}` that closes the `${` hole at `at`.
+@overflow(wrap)
+priv fn hole_end(src: [u8], at: u64, n: u64) -> u64 fails { SyntaxError } {
+    let i = at + 2
+    let depth: u64 = 0
+    while i < n {
+        let b = src[i]
+        if b == '}' {
+            if depth == 0 {
+                return i + 1
+            }
+            depth -= 1
+        } else if b == '{' {
+            depth += 1
+        } else if b == '"' || b == '\'' {
+            i = quoted_end(src, i, n)?
+            continue
+        } else if is_word_byte(b) {
+            let end = i + word_run(src, i)
+            if opens_quote(src, i, end) {
+                end = quoted_end(src, i, n)?
+            }
+            i = end
+            continue
+        }
+        i += 1
+    }
+    fail wrong(at, "this `$${` is never closed")
+}
+
+/// Whether the word `src[at..end]` is the prefix of `r"`, `r#"`, `b"` or `c"`.
+@inline(always)
+@overflow(wrap)
+priv fn opens_quote(src: [u8], at: u64, end: u64) -> bool {
+    if end - at != 1 || (src[end] != '"' && src[end] != '#') {
+        return false
+    }
+    let b = src[at]
+    if b == 'r' {
+        let i = end
+        while src[i] == '#' {
+            i += 1
+        }
+        return src[i] == '"'
+    }
+    (b == 'b' || b == 'c') && src[end] == '"'
+}
+
+/// Characters in `src[lo..hi]`: every byte that doesn't continue a UTF-8 sequence.
+@overflow(wrap)
+pub fn char_count(src: [u8], lo: u64, hi: u64) -> u64 {
+    let count: u64 = 0
+    for i in lo..hi {
+        if src[i] & 0xC0 != 0x80 {
+            count += 1
+        }
+    }
+    count
+}
+
+/// Notes the real width of a token that spans lines or holds non-ASCII text.
+@overflow(wrap)
+priv fn note_odd(src: [u8], lo: u64, hi: u64, mut odd: Vec<OddWidth>) -> u8 {
+    let first = std.bytes.find_byte(src, lo, hi, '\n')
+    let last = hi
+    if first < hi {
+        while src[last - 1] != '\n' {
+            last -= 1
+        }
+    } else if std.bytes.is_ascii(src[lo..hi]) {
+        return 0
+    } else {
+        last = lo
+    }
+    odd.push(OddWidth {
+        first: char_count(src, lo, first).to_u32()
+        last: char_count(src, last, hi).to_u32()
+        lines: first < hi
+    })
+    ODD
+}
+
+/// The operator at `at` and its length.
+@inline(always)
+priv fn mark(src: [u8], at: u64) -> (Kind, u64) {
+    let next = src[at + 1]
+    match src[at] {
+        '(' => (.LParen, 1)
+        ')' => (.RParen, 1)
+        '{' => (.LBrace, 1)
+        '}' => (.RBrace, 1)
+        '[' => (.LBracket, 1)
+        ']' => (.RBracket, 1)
+        ',' => (.Comma, 1)
+        ';' => (.Semi, 1)
+        ':' => (.Colon, 1)
+        '.' => {
+            if next != '.' {
+                (.Dot, 1)
+            } else if src[at + 2] == '.' {
+                (.Ellipsis, 3)
+            } else if src[at + 2] == '=' && src[at + 3] != '=' {
+                (.RangeEq, 3)
+            } else {
+                (.Range, 2)
+            }
+        }
+        '=' => {
+            if next == '=' {
+                (.EqEq, 2)
+            } else if next == '>' {
+                (.FatArrow, 2)
+            } else {
+                (.Assign, 1)
+            }
+        }
+        '-' => {
+            if next == '>' {
+                (.Arrow, 2)
+            } else {
+                assigning(.Minus, next)
+            }
+        }
+        '<' => {
+            if next == '=' {
+                (.LtEq, 2)
+            } else if next != '<' {
+                (.Lt, 1)
+            } else if src[at + 2] == '=' {
+                (.OpAssign, 3)
+            } else {
+                (.Shl, 2)
+            }
+        }
+        '>' => (.Gt, 1)
+        '&' => if next == '&' { (.AndAnd, 2) } else { assigning(.Amp, next) }
+        '|' => if next == '|' { (.OrOr, 2) } else { assigning(.Pipe, next) }
+        '!' => if next == '=' { (.NotEq, 2) } else { (.Bang, 1) }
+        '?' => if next == '?' { (.Coalesce, 2) } else { (.Question, 1) }
+        '+' => assigning(.Plus, next)
+        '*' => assigning(.Star, next)
+        '/' => assigning(.Slash, next)
+        '%' => assigning(.Percent, next)
+        '^' => assigning(.Caret, next)
+        '~' => (.Tilde, 1)
+        '$' => (.Dollar, 1)
+        '@' => (.At, 1)
+        _ => (.End, 0)
+    }
+}
+
+@inline(always)
+priv fn assigning(kind: Kind, next: u8) -> (Kind, u64) {
+    if next == '=' { (.OpAssign, 2) } else { (kind, 1) }
+}
+
+@cold
+priv fn unknown_byte(src: [u8], at: u64) -> SyntaxError {
+    if src[at] >= 128 {
+        return wrong(at, "only strings and comments may hold non-ASCII text")
+    }
+    if src[at] == '#' {
+        return wrong(at, "`#` starts no Blood token; attributes are written `@name`")
+    }
+    wrong(at, "this character starts no Blood token")
+}
+
+/// Splits `src[..n]` into tokens and comments. `src` holds `PADDING` zero bytes after `n`.
+@overflow(wrap)
+pub fn lex(src: [u8], n: u64, mut out: Lexed) fails { SyntaxError } {
+    out.tokens.clear()
+    out.comments.clear()
+    out.odd.clear()
+    out.open.clear()
+    out.plain_blanks = true
+    if out.tokens.cap() < n / 2 + 16 {
+        out.tokens.reserve(n / 2 + 16)
+    }
+    let i: u64 = 0
+    let nl: u8 = 0
+    let flags: u8 = 0
+    let after_dot = false
+    if src[0] == '#' && src[1] == '!' {
+        i = std.bytes.find_byte(src, 0, n, '\n')
+        out.comments.push(Comment { lo: 0, hi: trimmed(src, 0, i).to_u32(), nl: 0 })
+        flags = HAS_COMMENT
+    }
+    let token_end: u64 = std.u64.MAX
+    loop {
+        let b = src[i]
+        if b <= ' ' {
+            if b == ' ' {
+                i += 1
+                if src[i] == ' ' {
+                    i += space_run(src, i)
+                }
+                continue
+            }
+            if b == '\n' {
+                nl = if nl < 3 { nl + 1 } else { 3 }
+                i += 1
+                if src[i] == ' ' {
+                    i += space_run(src, i)
+                }
+                continue
+            }
+            if i >= n {
+                break
+            }
+            if b == '\t' || b == '\r' || b == 11 || b == 12 {
+                out.plain_blanks = false
+                i += 1
+                continue
+            }
+            fail unknown_byte(src, i)
+        }
+        if i == token_end {
+            flags |= TOUCHES
+        }
+        let lo = i
+        let kind: Kind = .Word
+        if is_word_byte(b) {
+            if is_digit(b) {
+                i = number_end(src, i, after_dot)
+                kind = .Number
+            } else {
+                let len = word_run(src, i)
+                i += len
+                if opens_quote(src, lo, i) {
+                    i = quoted_end(src, lo, n)?
+                    kind = if b == 'r' { .Text } else if b == 'b' { .Bytes } else { .CText }
+                    flags |= note_odd(src, lo, i, mut out.odd)
+                } else if len == 1 && b == 'r' && src[i] == '#' && is_word_byte(src[i + 1]) {
+                    i += 1 + word_run(src, i + 1)
+                } else {
+                    kind = word_kind(src, lo, len)
+                    if b <= 'Z' {
+                        flags |= UPPER
+                    }
+                }
+            }
+        } else if b == '"' || b == '\'' {
+            i = quoted_end(src, i, n)?
+            kind = if b == '"' { .Text } else { .Char }
+            flags |= note_odd(src, lo, i, mut out.odd)
+        } else if b == '/' && src[i + 1] == '/' {
+            i = std.bytes.find_byte(src, i, n, '\n')
+            out.comments.push(Comment { lo: lo.to_u32(), hi: trimmed(src, lo, i).to_u32(), nl })
+            nl = 0
+            flags = HAS_COMMENT
+            continue
+        } else if b == '@' && src[i + 1] == '#' {
+            i += 2 + word_run(src, i + 2)
+            kind = .Pin
+        } else {
+            let (found, len) = mark(src, i)
+            if len == 0 {
+                fail unknown_byte(src, i)
+            }
+            kind = found
+            i += len
+            if kind is .LParen | .LBracket | .LBrace {
+                out.open.push(out.tokens.len().to_u32())
+            } else if kind is .RParen | .RBracket | .RBrace {
+                close_bracket(kind, lo, mut out)?
+            }
+        }
+        out.tokens.push(Token { lo: lo.to_u32(), hi: i.to_u32(), pair: 0, kind, nl, flags })
+        after_dot = kind is .Dot
+        token_end = i
+        nl = 0
+        flags = 0
+    }
+    if out.open.len() > 0 {
+        let at = out.tokens[out.open[out.open.len() - 1].to_u64()].lo
+        fail SyntaxError { at, reason: "this bracket is never closed" }
+    }
+    out.tokens.push(Token { lo: n.to_u32(), hi: n.to_u32(), pair: 0, kind: .End, nl, flags })
+}
+
+/// Pairs the closing bracket at byte `at` with the innermost open one.
+@inline(always)
+@overflow(wrap)
+priv fn close_bracket(kind: Kind, at: u64, mut out: Lexed) fails { SyntaxError } {
+    let depth = out.open.len()
+    if depth == 0 {
+        fail wrong(at, "this bracket closes nothing")
+    }
+    let opener = out.open[depth - 1].to_u64()
+    out.open.truncate(depth - 1)
+    let expected: Kind = match out.tokens[opener].kind {
+        .LParen => .RParen
+        .LBracket => .RBracket
+        _ => .RBrace
+    }
+    if kind != expected {
+        fail SyntaxError { at: out.tokens[opener].lo, reason: "this bracket is never closed" }
+    }
+    out.tokens[opener].pair = out.tokens.len().to_u32()
+}
+
+/// `hi` moved back over the spaces that end a comment.
+@overflow(wrap)
+priv fn trimmed(src: [u8], lo: u64, hi: u64) -> u64 {
+    let end = hi
+    while end > lo && src[end - 1] <= ' ' {
+        end -= 1
+    }
+    end
+}

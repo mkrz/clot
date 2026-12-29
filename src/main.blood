@@ -1,0 +1,43 @@
+namespace clot
+
+pub fn main() -> u8 fails { std.sys.IoError } {
+    provide { std.sys.Host } {
+        let f = Formatter {}
+        let args = std.os.args()
+        let write = args.len() > 1 && args[1] == "write"
+        let check = args.len() > 1 && args[1] == "check"
+        let buf = std.bytes.Bytes.new()
+        let total: u64 = 0
+        let changed: u64 = 0
+        let time: u64 = 0
+        let bad: u64 = 0
+        let list = std.sys.Fs.read_text(args[0]) ?? ""
+        for path in list.lines() {
+            buf.clear()
+            std.sys.Fs.read_into(path, mut buf)?
+            let n = buf.len()
+            buf.resize(n + PADDING, 0)
+            let t0 = std.perf.now_ns()
+            let differs = try { f.run(buf.view_of(), n, Style {}, check)? } catch {
+                SyntaxError { at, reason } => {
+                    std.sys.Stdio.eprintln("$path: $at: $reason")
+                    bad += 1
+                    false
+                }
+            }
+            time += std.perf.now_ns() - t0
+            total += n
+            if differs {
+                changed += 1
+                if args.len() > 2 {
+                    std.sys.Stdio.eprintln("differs: $path")
+                }
+                if write {
+                    std.sys.write_text(path, std.bytes.to_str(f.result()) ?? "")?
+                }
+            }
+        }
+        std.sys.Stdio.eprintln("$total bytes, $changed changed, ${time / 1000} us, ${total * 1000 / time} MB/s, bad $bad")
+    }
+    0
+}

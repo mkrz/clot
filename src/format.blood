@@ -1,0 +1,43 @@
+/// Formatting one file from source bytes to result bytes.
+namespace clot
+
+/// Buffers for formatting, kept from file to file so a run allocates almost nothing.
+pub struct Formatter {
+    priv found: Lexed = Lexed {}
+    priv parser: Parser = Parser {}
+    priv printer: Printer = Printer {}
+}
+
+/// Formats `src[..n]`, which `PADDING` zero bytes must follow. Returns whether the result differs;
+/// `Formatter.result` then holds it, unless `check_only` asked for the answer alone.
+pub fn Formatter.run(mut f: Formatter, src: [u8], n: u64, style: Style, check_only: bool) -> bool fails { SyntaxError } {
+    lex(src, n, mut f.found)?
+    std.mem.swap(mut f.found.tokens, mut f.parser.tokens)
+    std.mem.swap(mut f.found.odd, mut f.parser.odd)
+    let parsed = try f.parse()
+    std.mem.swap(mut f.found.tokens, mut f.parser.tokens)
+    std.mem.swap(mut f.found.odd, mut f.parser.odd)
+    parsed?
+    f.printer.start(n, check_only)
+    f.printer.print(src, n, f.found, f.parser.ops, style)
+    f.printer.changed
+}
+
+priv fn Formatter.parse(mut f: Formatter) fails { SyntaxError } {
+    f.parser.start()
+    f.parser.file()?
+}
+
+/// The formatted text after `Formatter.run` returned `true`.
+pub fn Formatter.result(f: Formatter) -> [u8] from { f } {
+    f.printer.out.view_of()
+}
+
+/// Formats a text, for callers that have one file and no buffers.
+pub fn format_text(text: str, style: Style) -> str fails { SyntaxError, std.Malformed } {
+    let buf = std.bytes.Bytes.with_capacity(text.len() + PADDING)
+    buf.push_str(text)
+    buf.resize(text.len() + PADDING, 0)
+    let f = Formatter {}
+    if f.run(buf.view_of(), text.len(), style, false)? { std.bytes.to_str(f.result())? } else { text.clone() }
+}
