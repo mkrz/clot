@@ -1,0 +1,172 @@
+/// Which files a run covers, and which config each of them gets.
+namespace clot
+
+/// One file to format.
+pub struct Target {
+    pub path: str
+    /// Index into `Targets.configs`.
+    pub config: u64
+}
+
+pub struct Targets {
+    pub files: Vec<Target> = []
+    pub configs: Vec<Config> = []
+    /// Paths that lead nowhere and folders that can't be read.
+    pub problems: Vec<str> = []
+    /// Configs that can't be used. Formatting without them could rewrite files the wrong way.
+    pub bad_configs: Vec<str> = []
+}
+
+/// Finds the config of a folder: the nearest one in it or above it.
+priv struct ConfigFinder {
+    /// The folder `clot` runs in.
+    here: str
+    /// Index of the config for every folder looked at so far.
+    known: Map<str, u64>
+    /// Set by `--config`, for all files.
+    fixed: bool
+}
+
+/// Collects the Blood files under `roots`, sorted by path. Without roots, that's the current folder.
+pub fn find_targets(roots: [str], config_path: str) -> Targets needs { std.sys.Fs } {
+    let found = Targets { configs: [Config {}] }
+    let finder = ConfigFinder { here: std.sys.Fs.resolve(".") ?? ".", known: Map.new(), fixed: config_path != "" }
+    if finder.fixed {
+        found.configs[0] = read_config(config_path, folder_of(finder.full(config_path))) catch {
+            ConfigError { reason } => {
+                found.bad_configs.push("$config_path:$reason")
+                return found
+            }
+        }
+    }
+    let folders: Vec<str> = []
+    for root in roots {
+        let kind = std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(root)) catch {
+            std.sys.IoError { .. } => {
+                found.problems.push("$root: no such file or folder")
+                continue
+            }
+        }
+        if kind.kind is .Dir {
+            folders.push(root.clone())
+        } else if root.ends_with(".blood") {
+            finder.add(mut found, root)
+        } else {
+            found.problems.push("$root: not a Blood file")
+        }
+    }
+    if roots.len() == 0 {
+        folders.push(".")
+    }
+    if !folders.is_empty() {
+        let options = walk.Options.new(folders)
+        options.sorted = false
+        let w = walk.Walk.new(options)
+        while w.next() is .Some(entry) {
+            if entry.kind is .File && entry.name.ends_with(".blood") {
+                let path = entry.path
+                finder.add(mut found, if path.starts_with("./") { path[2..].clone() } else { path })
+            }
+        }
+        for path in w.all_errors() {
+            found.problems.push("$path: can't read this folder")
+        }
+    }
+    found.files.sort_by { a, b => a.path.cmp(b.path) }
+    found.files.dedup_by { a, b => a.path == b.path }
+    found
+}
+
+priv fn ConfigFinder.full(f: ConfigFinder, path: str) -> str {
+    std.path.normalize(if path.starts_with("/") { path.clone() } else { std.path.join(f.here, path) })
+}
+
+priv fn ConfigFinder.add(mut f: ConfigFinder, mut found: Targets, path: str) needs { std.sys.Fs } {
+    let full = f.full(path)
+    let config = if f.fixed { 0 } else { f.config_for(mut found, folder_of(full)) }
+    if !found.configs[config].ignores(full) {
+        found.files.push(Target { path: path.clone(), config })
+    }
+}
+
+priv fn ConfigFinder.config_for(mut f: ConfigFinder, mut found: Targets, folder: str) -> u64 needs { std.sys.Fs } {
+    if f.known.get_view(folder) is .Some(index) {
+        return index.to_owned()
+    }
+    let index: u64 = 0
+    let own = own_config(folder)
+    if own != "" {
+        try {
+            found.configs.push(read_config(own, folder)?)
+            index = found.configs.len() - 1
+        } catch {
+            ConfigError { reason } => {
+                let shown = if own.starts_with("${f.here}/") { own[f.here.len() + 1..].clone() } else { own }
+                found.bad_configs.push("$shown:$reason")
+            }
+        }
+    } else if folder != "/" && folder != "" {
+        index = f.config_for(mut found, folder_of(folder))
+    }
+    f.known.insert(folder.clone(), index)
+    index
+}
+
+/// The style for text from standard input: this folder's, or the one `--config` names.
+pub fn folder_style(config_path: str) -> Style needs { std.sys.Fs } fails { ConfigError } {
+    let here = std.sys.Fs.resolve(".") ?? "/"
+    if config_path != "" {
+        return read_config(config_path, here)?.style
+    }
+    let folder = here
+    loop {
+        let own = own_config(folder)
+        if own != "" {
+            return read_config(own, folder)?.style
+        }
+        if folder == "/" {
+            return Style {}
+        }
+        folder = folder_of(folder)
+    }
+}
+
+/// The path of the config in `folder`, or `""`.
+priv fn own_config(folder: str) -> str needs { std.sys.Fs } {
+    for name in CONFIG_NAMES {
+        let path = std.path.join(folder, name)
+        if std.sys.Fs.exists(path) ?? false {
+            return path
+        }
+    }
+    ""
+}
+
+priv fn read_config(path: str, folder: str) -> Config needs { std.sys.Fs } fails { ConfigError } {
+    let text = try {
+        std.sys.Fs.read_text(path)?
+    } catch {
+        std.sys.IoError { .. } => fail ConfigError { reason: " can't read this config" }
+        std.Malformed { .. } => fail ConfigError { reason: " this config is not UTF-8" }
+    }
+    let config = Config.parse(text)?
+    config.folder = folder.clone()
+    config
+}
+
+priv fn folder_of(path: str) -> str {
+    let folder = std.path.parent(path) ?? "/"
+    if folder == "" { "/" } else { folder }
+}
+
+/// Writes a first config into the current folder and returns its name.
+pub fn write_first_config() -> str needs { std.sys.Fs } fails { ConfigError, std.sys.IoError } {
+    let old = own_config(".")
+    if old != "" {
+        fail ConfigError { reason: "there is a config already: $old" }
+    }
+    let manifest = std.sys.Fs.read_text("package.blood") ?? ""
+    let name = CONFIG_NAMES[if manifest != "" && package_reads_its_folder(manifest) { 1 } else { 0 }]
+    std.sys.Fs.write_atomic(name, FIRST_CONFIG)?
+    name.clone()
+}

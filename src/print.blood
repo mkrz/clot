@@ -170,6 +170,7 @@ pub fn Printer.put(mut w: Printer, src: [u8], lo: u64, hi: u64, gap: u8, plain: 
 
 /// Decides that the next token starts a new line.
 @inline(always)
+@overflow(wrap)
 pub fn Printer.new_line(mut w: Printer, blank: bool, style: Style) {
     w.breaks = if blank { 2 } else { 1 }
     w.spaces = w.indent * style.indent_width

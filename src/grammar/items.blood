@@ -488,7 +488,7 @@ pub fn Parser.function(mut p: Parser, owner: Owner) fails { SyntaxError } {
         if p.kind() is .LBrace && p.closure_follows() {
             p.brace_closure()?
         } else {
-            let _ = p.long_expr(false, true, false)?
+            let _ = p.long_expr(.Condition)?
         }
     }
     let width = p.width

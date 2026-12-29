@@ -1,5 +1,26 @@
-/// Expressions. `literals` is false in a header such as `if x {`, where a `{` starts the body.
+/// Expressions.
 namespace clot
+
+/// Where an expression stands, which decides what may belong to it.
+@derive(Copy, Eq)
+pub enum Within {
+    /// Anywhere a whole value fits.
+    Value
+    /// Between a keyword and the body's `{`: a `{` after a name starts the body.
+    Header
+    /// Like `Header`, for conditions whose operators don't share a group with the body's `{`.
+    Condition
+    /// Before or after a `..` that belongs to a `for` or an index.
+    Bound
+    /// Both at once: `for i in a..b {`.
+    HeaderBound
+}
+
+/// Whether a `{` after a name is a literal and not a body.
+@inline(always)
+pub fn Within.has_literals(w: Within) -> bool {
+    w is .Value | .Bound
+}
 
 /// A call whose arguments have nothing to break.
 priv const NO_BODY: u64 = std.u32.MAX.to_u64()
@@ -22,31 +43,29 @@ pub fn Parser.expr(mut p: Parser) -> Shape fails { SyntaxError } {
         p.take()
         return .Atom
     }
-    p.long_expr(true, true, false)?
+    p.long_expr(.Value)?
 }
 
-/// `ranges` is false where a `..` belongs to a `for` or a slice. With `header`, an operator chain
-/// leaves its group open for the body's `{`.
 @overflow(wrap)
-pub fn Parser.long_expr(mut p: Parser, literals: bool, ranges: bool, header: bool) -> Shape fails { SyntaxError } {
+pub fn Parser.long_expr(mut p: Parser, within: Within) -> Shape fails { SyntaxError } {
     p.enter()?
-    let shape = p.coalesced(literals, header)?
-    if ranges && (p.kind() is .Range | .RangeEq) && !p.on_new_line() {
+    let shape = p.coalesced(within)?
+    if (p.kind() is .Range | .RangeEq) && !(within is .Bound | .HeaderBound) && !p.on_new_line() {
         p.take()
-        p.coalesced(literals, false)?
+        p.coalesced(if within is .Header { .Condition } else { within })?
         shape = .Open
     }
     if p.kind() is .Assign | .OpAssign {
         p.take_spaced()
         p.gap = SPACE
-        p.inherit(literals, ranges)?
+        p.inherit(within)?
         shape = .Open
     } else if p.kind() is .Gt && p.kind_at(1) is .Gt && p.kind_at(2) is .Assign {
         p.take_spaced()
         p.take()
         p.take()
         p.gap = SPACE
-        p.inherit(literals, ranges)?
+        p.inherit(within)?
         shape = .Open
     }
     p.leave()
@@ -55,19 +74,21 @@ pub fn Parser.long_expr(mut p: Parser, literals: bool, ranges: bool, header: boo
 
 /// An operand that still belongs to the condition around it, if there is one.
 @overflow(wrap)
-pub fn Parser.inherit(mut p: Parser, literals: bool, ranges: bool) -> Shape fails { SyntaxError } {
+pub fn Parser.inherit(mut p: Parser, within: Within) -> Shape fails { SyntaxError } {
     let condition = p.condition
-    if !literals && p.in_condition(0) {
+    if !within.has_literals() && p.in_condition(0) {
         p.condition = p.depth + 1
     }
-    let shape = p.long_expr(literals, ranges, false)?
+    let shape = p.long_expr(if within is .Header { .Condition } else { within })?
     p.condition = condition
     shape
 }
 
-/// Operands joined by operators, `??` and a trailing `catch { .. }`.
+/// Operands joined by operators, `??` and a trailing `catch { .. }`. In a header, the chain leaves
+/// its group open for the body's `{`.
 @overflow(wrap)
-pub fn Parser.coalesced(mut p: Parser, literals: bool, header: bool) -> Shape fails { SyntaxError } {
+pub fn Parser.coalesced(mut p: Parser, within: Within) -> Shape fails { SyntaxError } {
+    let literals = within.has_literals()
     p.flush_gap()
     let op = p.slot()
     let slot = p.slot()
@@ -113,7 +134,7 @@ pub fn Parser.coalesced(mut p: Parser, literals: bool, header: bool) -> Shape fa
         shape = .Open
     }
     if p.marks.len() > start.marks {
-        p.finish_chain(start, header)
+        p.finish_chain(start, within is .Header)
     }
     shape
 }
@@ -279,7 +300,8 @@ pub fn Parser.attached(mut p: Parser, literals: bool) -> Shape fails { SyntaxErr
                 path = false
             }
             .LBrace => {
-                if p.on_new_line() || !p.brace_attaches(literals, path || shape is .Open && p.quotes > 0) {
+                let spliced = shape is .Open && p.quotes > 0
+                if p.on_new_line() || !(path || spliced) || !(literals || p.tests_literal()) {
                     break
                 }
                 p.gap = SPACE
@@ -308,15 +330,10 @@ pub fn Parser.starts_dot_literal(p: Parser) -> bool {
     p.on_new_line() && (next.kind is .LBrace || next.flags & UPPER != 0)
 }
 
-/// Whether the `{` at the cursor belongs to the path before it.
+/// Whether the `{` at the cursor holds the fields of a literal that a condition tests, as in
+/// `if Pair { at: 2 } is ..`.
 @overflow(wrap)
-pub fn Parser.brace_attaches(p: Parser, literals: bool, path: bool) -> bool {
-    if !path {
-        return false
-    }
-    if literals {
-        return true
-    }
+pub fn Parser.tests_literal(p: Parser) -> bool {
     if !p.in_condition(0) {
         return false
     }
@@ -407,7 +424,7 @@ pub fn Parser.primary(mut p: Parser, literals: bool) -> Shape fails { SyntaxErro
             p.take()
             if !(ends_expression(p.kind()) || p.on_new_line() || p.kind() is .End) {
                 p.gap = SPACE
-                let _ = p.inherit(literals, true)?
+                let _ = p.inherit(if literals { .Value } else { .Condition })?
             }
             return .Open
         }
@@ -434,7 +451,7 @@ pub fn Parser.expression_head(mut p: Parser, k: Kind, literals: bool) -> Option<
                 return .None
             }
             p.take_then_space()
-            let _ = p.inherit(literals, true)?
+            let _ = p.inherit(if literals { .Value } else { .Condition })?
             return .Some(.Open)
         }
         .Fail => {
@@ -442,7 +459,7 @@ pub fn Parser.expression_head(mut p: Parser, k: Kind, literals: bool) -> Option<
                 return .None
             }
             p.take_then_space()
-            let _ = p.inherit(literals, true)?
+            let _ = p.inherit(if literals { .Value } else { .Condition })?
             return .Some(.Open)
         }
         .Try => {
@@ -687,12 +704,12 @@ pub fn Parser.index(mut p: Parser) fails { SyntaxError } {
         return
     }
     if !(p.kind() is .Range | .RangeEq) {
-        let _ = p.long_expr(true, false, false)?
+        let _ = p.long_expr(.Bound)?
     }
     if p.kind() is .Range | .RangeEq {
         p.take()
         if !(p.kind() is .RBracket) {
-            let _ = p.long_expr(true, false, false)?
+            let _ = p.long_expr(.Bound)?
         }
     }
     p.expect(.RBracket, "`]`")?
@@ -831,10 +848,10 @@ pub fn Parser.for_source(mut p: Parser, literals: bool) fails { SyntaxError } {
     if p.kind() is .Move | .Mut {
         p.take_then_space()
     }
-    let _ = p.long_expr(literals, false, false)?
+    let _ = p.long_expr(if literals { .Bound } else { .HeaderBound })?
     if p.kind() is .Range | .RangeEq {
         p.take()
-        let _ = p.long_expr(literals, false, false)?
+        let _ = p.long_expr(if literals { .Bound } else { .HeaderBound })?
     }
 }
 
@@ -855,17 +872,8 @@ pub fn Parser.literal(mut p: Parser) fails { SyntaxError } {
     p.ops.push(OP_SHIFT | INDENT)
     p.gap = SOFT_SPACE
     while !(p.kind() is .RBrace) {
-        if p.on_new_line() && p.scan(.Field) is .Line {
-            // Nothing left to read.
-        } else if p.kind() is .Range {
-            p.take()
-            if p.kind() is .Dollar && p.quotes > 0 { p.splice()? } else { let _ = p.expr()? }
-        } else {
-            p.name()?
-            if p.kind() is .Colon {
-                p.take_then_space()
-                let _ = p.expr()?
-            }
+        if !p.on_new_line() || !(p.scan(.Field) is .Line) {
+            p.literal_field()?
         }
         p.field_end()?
     }
@@ -874,6 +882,24 @@ pub fn Parser.literal(mut p: Parser) fails { SyntaxError } {
     p.take()
     p.close_with(g, 0, 0, 0)
     p.body_width = head
+}
+
+/// `name: value`, `name` or `..base`.
+pub fn Parser.literal_field(mut p: Parser) fails { SyntaxError } {
+    if p.kind() is .Range {
+        p.take()
+        if p.kind() is .Dollar && p.quotes > 0 {
+            p.splice()?
+        } else {
+            let _ = p.expr()?
+        }
+        return
+    }
+    p.name()?
+    if p.kind() is .Colon {
+        p.take_then_space()
+        let _ = p.expr()?
+    }
 }
 
 /// `{ a, b() }` after `provide`, `all` or `race`.

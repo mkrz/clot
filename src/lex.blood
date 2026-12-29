@@ -854,6 +854,7 @@ priv fn long_run(src: [u8], at: u64) -> u64 {
 
 /// Whether the bracket `close` belongs to `open`.
 @inline(always)
+@overflow(wrap)
 priv fn closes(open: u8, close: u8) -> bool {
     close == ')' && open == '(' || close != ')' && close - open == 2
 }

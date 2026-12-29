@@ -1,0 +1,117 @@
+/// The command line.
+namespace clot
+
+pub const VERSION: str = "0.1.0"
+
+pub const HELP: str = """
+    clot formats Blood code.
+
+    Usage: clot [OPTIONS] [PATH...]
+
+    Without a path, clot formats every Blood file in this folder and below.
+
+    Options:
+      --check         Change nothing; exit with 1 if a file needs formatting
+      --stdin         Format standard input to standard output
+      --init          Write a clot.blood with the defaults
+      --config PATH   Use this config for all files
+      --threads N     Use N threads (default: one per CPU)
+      -h, --help      Show this help
+      -V, --version   Show the version
+
+    Exit codes: 0 all fine, 1 files need formatting, 2 something went wrong.
+
+    """
+
+@derive(Copy, Eq)
+pub enum Action {
+    Format
+    Check
+    Stdin
+    Init
+    Help
+    Version
+}
+
+pub struct Options {
+    pub action: Action = .Format
+    /// `--check` together with `--stdin`.
+    pub check_stdin: bool = false
+    pub paths: Vec<str> = []
+    pub config: str = ""
+    /// 0 means one per CPU.
+    pub threads: u64 = 0
+}
+
+/// A command line `clot` doesn't understand.
+pub struct UsageError {
+    pub reason: str
+}
+
+pub fn Options.parse(args: [str]) -> Options fails { UsageError } {
+    let options = Options {}
+    let check = false
+    let i: u64 = 0
+    while i < args.len() {
+        let arg = args[i]
+        i += 1
+        match arg {
+            "-h" | "--help" => {
+                options.action = .Help
+                return options
+            }
+            "-V" | "--version" => {
+                options.action = .Version
+                return options
+            }
+            "--check" => check = true
+            "--stdin" | "-" => options.action = .Stdin
+            "--init" => options.action = .Init
+            "--config" | "--threads" => {
+                if i == args.len() {
+                    fail UsageError { reason: "$arg needs a value" }
+                }
+                options.set(arg, args[i])?
+                i += 1
+            }
+            "--" => {
+                for path in args[i..] {
+                    options.paths.push(path.clone())
+                }
+                i = args.len()
+            }
+            _ => {
+                let equals = arg.find("=") ?? 0
+                if arg.starts_with("--") && equals > 0 {
+                    options.set(arg[..equals].clone(), arg[equals + 1..].clone())?
+                } else if arg.starts_with("-") {
+                    fail UsageError { reason: "unknown option $arg; try clot --help" }
+                } else {
+                    options.paths.push(arg.clone())
+                }
+            }
+        }
+    }
+    if check {
+        if options.action is .Stdin {
+            options.check_stdin = true
+        } else if options.action is .Format {
+            options.action = .Check
+        }
+    }
+    options
+}
+
+priv fn Options.set(mut options: Options, name: str, value: str) fails { UsageError } {
+    match name {
+        "--config" => options.config = value.clone()
+        "--threads" => {
+            let n = std.num.parse_u64(value) ?? 0
+            if n == 0 || n > 512 {
+                fail UsageError { reason: "--threads needs a number from 1 to 512" }
+            }
+            options.threads = n
+        }
+        _ => fail UsageError { reason: "unknown option $name; try clot --help" }
+    }
+}

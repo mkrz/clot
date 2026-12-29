@@ -7,11 +7,74 @@ pub struct Formatter {
     priv parser: Parser = Parser {}
     priv printer: Printer = Printer {}
     priv scans: bool = true
+    /// The source with `\n` line ends and the result with the wanted ones, where they differ.
+    priv unified: std.bytes.Bytes = std.bytes.Bytes.new()
+    priv converted: std.bytes.Bytes = std.bytes.Bytes.new()
+    priv has_converted: bool = false
 }
 
 pub fn Formatter.new() -> Formatter {
     Formatter {}
 }
+
+/// Formats the file in `source`. Returns whether the result differs from it; `Formatter.result`
+/// then holds the result, unless `check_only` asked for the answer alone.
+///
+/// Adds `PADDING` zero bytes to `source` while it works and takes them away again.
+pub fn Formatter.format(mut f: Formatter, mut source: std.bytes.Bytes, style: Style, check_only: bool) -> bool fails { SyntaxError } {
+    let n = source.len()
+    if n > MAX_SIZE {
+        fail SyntaxError { at: 0, reason: "this file is too large" }
+    }
+    if !std.bytes.is_valid_utf8(source.view_of()) {
+        fail SyntaxError { at: 0, reason: "this file is not UTF-8" }
+    }
+    source.resize(n + PADDING, 0)
+    defer source.truncate(n)
+    f.has_converted = false
+    let returns = std.bytes.find_byte(source.view_of(), 0, n, '\r') < n
+    if !returns && !style.crlf {
+        return f.run(source.view_of(), n, style, check_only)?
+    }
+    f.convert(source.view_of()[..n], style)?
+}
+
+/// Formats a file whose line ends aren't all plain `\n`, or shouldn't be.
+priv fn Formatter.convert(mut f: Formatter, source: [u8], style: Style) -> bool fails { SyntaxError } {
+    let unified = std.mem.take(mut f.unified)
+    unified.clear()
+    let i: u64 = 0
+    while i < source.len() {
+        if source[i] == '\r' {
+            unified.push_byte('\n')
+            i += if i + 1 < source.len() && source[i + 1] == '\n' { 2 } else { 1 }
+        } else {
+            let end = std.bytes.find_byte(source, i, source.len(), '\r')
+            unified.push_bytes(source[i..end])
+            i = end
+        }
+    }
+    let n = unified.len()
+    unified.resize(n + PADDING, 0)
+    let changed = f.run(unified.view_of(), n, style, false)?
+    f.converted.clear()
+    let result = if changed { f.printer.out.view_of() } else { unified.view_of()[..n] }
+    let at: u64 = 0
+    while at < result.len() {
+        let end = std.bytes.find_byte(result, at, result.len(), '\n')
+        f.converted.push_bytes(result[at..end])
+        if end < result.len() {
+            f.converted.push_bytes(if style.crlf { b"\r\n"[..] } else { b"\n"[..] })
+        }
+        at = end + 1
+    }
+    f.has_converted = true
+    f.unified = move unified
+    !std.bytes.eq(f.converted.view_of(), source)
+}
+
+/// The largest file, in bytes: offsets are 32 bits wide.
+pub const MAX_SIZE: u64 = 0x7FFF_0000
 
 /// Formats `src[..n]`, which `PADDING` zero bytes must follow. Returns whether the result differs;
 /// `Formatter.result` then holds it, unless `check_only` asked for the answer alone.
@@ -48,18 +111,17 @@ priv fn Formatter.parse(mut f: Formatter, style: Style, scans: bool) fails { Syn
     parsed?
 }
 
-/// The formatted text after `Formatter.run` returned `true`.
+/// The formatted text after `Formatter.format` returned `true`.
 pub fn Formatter.result(f: Formatter) -> [u8] from { f } {
-    f.printer.out.view_of()
+    if f.has_converted { f.converted.view_of() } else { f.printer.out.view_of() }
 }
 
 /// Formats a text, for callers that have one file and no buffers.
-pub fn format_text(text: str, style: Style) -> str fails { SyntaxError, std.Malformed } {
-    let buf = std.bytes.Bytes.with_capacity(text.len() + PADDING)
-    buf.push_str(text)
-    buf.resize(text.len() + PADDING, 0)
-    let f = Formatter {}
-    if f.run(buf.view_of(), text.len(), style, false)? { std.bytes.to_str(f.result())? } else { text.clone() }
+pub fn format_text(text: str, style: Style) -> str fails { SyntaxError } {
+    let source = std.bytes.Bytes.new()
+    source.push_str(text)
+    let f = Formatter.new()
+    if f.format(mut source, style, false)? { std.text.from_utf8_lossy(f.result()) } else { text.clone() }
 }
 
 /// Like `Formatter.run` for a check, but returns the nanoseconds spent to lex, parse and print.

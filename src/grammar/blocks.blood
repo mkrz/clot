@@ -40,7 +40,7 @@ pub fn Parser.header(mut p: Parser) fails { SyntaxError } {
         p.gap = SPACE
         return
     }
-    let _ = p.long_expr(false, true, true)?
+    let _ = p.long_expr(.Header)?
     p.gap = SPACE
 }
 
@@ -433,6 +433,6 @@ pub fn Parser.pipe_closure(mut p: Parser, literals: bool) -> Shape fails { Synta
         p.result_type()?
     }
     p.gap = SPACE
-    let shape = p.inherit(literals, true)?
+    let shape = p.inherit(if literals { .Value } else { .Condition })?
     if shape is .Body | .Closure { .Closure } else { .Open }
 }

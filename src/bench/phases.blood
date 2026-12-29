@@ -20,7 +20,9 @@ pub fn main() -> u8 fails { std.sys.IoError } {
             let f = clot.Formatter.new()
             let spent: [u64; 3] = [0; 3]
             for source in sources {
-                let times = f.timed(source.view_of(), source.len() - clot.PADDING) catch { _ => continue }
+                let times = f.timed(source.view_of(), source.len() - clot.PADDING) catch {
+                    clot.SyntaxError { .. } => continue
+                }
                 for i in 0..3 {
                     spent[i] += times[i]
                 }
