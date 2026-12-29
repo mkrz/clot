@@ -94,7 +94,12 @@ pub fn Parser.block_rest(
     if p.kind() is .Let | .Match | .For | .While | .Loop | .Defer | .Errdefer {
         p.breaks += 1
     }
+    let texts = p.odd_lines.len()
     p.statements()?
+    if p.odd_lines.len() > texts {
+        // Text over several lines never shares a line with the braces.
+        p.breaks += 1
+    }
     p.ops.push(OP_SHIFT | DEDENT)
     p.gap_before_close(SOFT_SPACE)
     p.take()

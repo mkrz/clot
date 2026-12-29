@@ -409,6 +409,13 @@ test "a name like fail ends at the line's end" {
     let _ = formatted("fn f() { let a = fail? }", Style {})?
 }
 
+test "a body with text over several lines opens" {
+    assert_becomes(
+        "fn f() -> str { \"\"\"\n  a\n  \"\"\" }",
+        "fn f() -> str {\n    \"\"\"\n  a\n  \"\"\"\n}\n",
+    )?
+}
+
 test "numbers around a dot never join" {
     assert_becomes("fn f() { 3\n.984 }", "fn f() { 3 .984 }\n")?
     assert_becomes("fn f() { 3.\n984 }", "fn f() { 3. 984 }\n")?
