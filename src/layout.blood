@@ -203,23 +203,23 @@ pub fn Parser.start(mut p: Parser) {
 }
 
 @inline(always)
-pub fn Parser.kind(p: Parser) -> Kind {
-    p.tokens[p.pos].kind
-}
+pub fn Parser.kind(p: Parser) -> Kind { p.tokens[p.pos].kind }
 
 /// The kind `ahead` tokens after the current one; `.End` past the end.
 @inline(always)
 @overflow(wrap)
 pub fn Parser.kind_at(p: Parser, ahead: u64) -> Kind {
     let at = p.pos + ahead
-    if at < p.tokens.len() { p.tokens[at].kind } else { .End }
+    if at < p.tokens.len() {
+        p.tokens[at].kind
+    } else {
+        .End
+    }
 }
 
 /// Whether a line break stands before the current token.
 @inline(always)
-pub fn Parser.on_new_line(p: Parser) -> bool {
-    starts_line(p.tokens[p.pos])
-}
+pub fn Parser.on_new_line(p: Parser) -> bool { starts_line(p.tokens[p.pos]) }
 
 @inline(always)
 priv fn starts_line(t: Token) -> bool {
@@ -249,7 +249,9 @@ pub fn Parser.settle(mut p: Parser, last: u64) {
 priv fn set_tail(mut ops: Vec<u64>, c: Closed, width: u64, last: u64) {
     let tail = width - c.width
     let kept = ops[c.op] & ~((TAIL_MAX << TAIL_SHIFT) | GROUP_LAST)
-    ops[c.op] = kept | last | (if tail < TAIL_MAX { tail } else { TAIL_MAX }) << TAIL_SHIFT
+    ops[c.op] = kept
+        | last
+        | (if tail < TAIL_MAX { tail } else { TAIL_MAX }) << TAIL_SHIFT
 }
 
 /// Counts what the pending gap costs and settles groups if it can break the line.
@@ -362,7 +364,10 @@ pub fn Parser.end(mut p: Parser, s: Stretch, comma: u64) {
     }
     let steps = p.ops.len() - 1 - s.op
     if steps <= KEEP_MAX {
-        p.ops[s.op] = OP_KEEP | comma | (p.pos - s.token) << KEEP_TOKENS_SHIFT | steps << KEEP_STEPS_SHIFT
+        p.ops[s.op] = OP_KEEP
+            | comma
+            | (p.pos - s.token) << KEEP_TOKENS_SHIFT
+            | steps << KEEP_STEPS_SHIFT
     }
 }
 
@@ -379,19 +384,28 @@ pub fn Parser.slot(mut p: Parser) -> u64 {
 pub fn Parser.open(mut p: Parser) -> Group {
     p.flush_gap()
     p.ops.push(OP_OPEN)
-    Group { op: p.ops.len() - 1, width: p.width, breaks: p.breaks, odd_lines: p.odd_lines.len() }
+    Group {
+        op: p.ops.len() - 1
+        width: p.width
+        breaks: p.breaks
+        odd_lines: p.odd_lines.len()
+    }
 }
 
 @inline(always)
-pub fn Parser.close(mut p: Parser, g: Group) {
-    p.close_with(g, DEDENT, 0, 0)
-}
+pub fn Parser.close(mut p: Parser, g: Group) { p.close_with(g, DEDENT, 0, 0) }
 
 /// Closes `g`. `shift` may also undo its indent. With `GROUP_HUG` in `flags`, `head` is the width
 /// up to where the last item can break on its own.
 @inline(always)
 @overflow(wrap)
-pub fn Parser.close_with(mut p: Parser, g: Group, shift: u64, flags: u64, head: u64) {
+pub fn Parser.close_with(
+    mut p: Parser,
+    g: Group,
+    shift: u64,
+    flags: u64,
+    head: u64,
+) {
     p.ops.push(OP_SHIFT | CLOSE | shift)
     p.seal(g, flags, head)
 }
@@ -400,7 +414,11 @@ pub fn Parser.close_with(mut p: Parser, g: Group, shift: u64, flags: u64, head: 
 @inline(always)
 @overflow(wrap)
 pub fn Parser.seal(mut p: Parser, g: Group, flags: u64, head: u64) {
-    let end = if p.odd_lines.len() > g.odd_lines { p.odd_lines[g.odd_lines] } else { p.width }
+    let end = if p.odd_lines.len() > g.odd_lines {
+        p.odd_lines[g.odd_lines]
+    } else {
+        p.width
+    }
     let flat = end - g.width
     let step = OP_OPEN | flags
     if p.breaks != g.breaks || flat > FLAT_MAX {

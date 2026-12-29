@@ -28,11 +28,21 @@ priv struct ConfigFinder {
 }
 
 /// Collects the Blood files under `roots`, sorted by path. Without roots, that's the current folder.
-pub fn find_targets(roots: [str], config_path: str) -> Targets needs { std.sys.Fs } {
+pub fn find_targets(
+    roots: [str],
+    config_path: str,
+) -> Targets needs { std.sys.Fs } {
     let found = Targets { configs: [Config {}] }
-    let finder = ConfigFinder { here: std.sys.Fs.resolve(".") ?? ".", known: Map.new(), fixed: config_path != "" }
+    let finder = ConfigFinder {
+        here: std.sys.Fs.resolve(".") ?? "."
+        known: Map.new()
+        fixed: config_path != ""
+    }
     if finder.fixed {
-        found.configs[0] = read_config(config_path, folder_of(finder.full(config_path))) catch {
+        found.configs[0] = read_config(
+            config_path,
+            folder_of(finder.full(config_path)),
+        ) catch {
             ConfigError { reason } => {
                 found.bad_configs.push("$config_path:$reason")
                 return found
@@ -41,7 +51,9 @@ pub fn find_targets(roots: [str], config_path: str) -> Targets needs { std.sys.F
     }
     let folders: Vec<str> = []
     for root in roots {
-        let kind = std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(root)) catch {
+        let kind = std.sys.Fs.stat_follow_os(
+            std.path.OsPath.from_str(root),
+        ) catch {
             std.sys.IoError { .. } => {
                 found.problems.push("$root: no such file or folder")
                 continue
@@ -65,7 +77,11 @@ pub fn find_targets(roots: [str], config_path: str) -> Targets needs { std.sys.F
         while w.next() is .Some(entry) {
             if entry.kind is .File && entry.name.ends_with(".blood") {
                 let path = entry.path
-                finder.add(mut found, if path.starts_with("./") { path[2..].clone() } else { path })
+                finder.add(mut found, if path.starts_with("./") {
+                    path[2..].clone()
+                } else {
+                    path
+                })
             }
         }
         for path in w.all_errors() {
@@ -78,18 +94,34 @@ pub fn find_targets(roots: [str], config_path: str) -> Targets needs { std.sys.F
 }
 
 priv fn ConfigFinder.full(f: ConfigFinder, path: str) -> str {
-    std.path.normalize(if path.starts_with("/") { path.clone() } else { std.path.join(f.here, path) })
+    std.path.normalize(if path.starts_with("/") {
+        path.clone()
+    } else {
+        std.path.join(f.here, path)
+    })
 }
 
-priv fn ConfigFinder.add(mut f: ConfigFinder, mut found: Targets, path: str) needs { std.sys.Fs } {
+priv fn ConfigFinder.add(
+    mut f: ConfigFinder,
+    mut found: Targets,
+    path: str,
+) needs { std.sys.Fs } {
     let full = f.full(path)
-    let config = if f.fixed { 0 } else { f.config_for(mut found, folder_of(full)) }
+    let config = if f.fixed {
+        0
+    } else {
+        f.config_for(mut found, folder_of(full))
+    }
     if !found.configs[config].ignores(full) {
         found.files.push(Target { path: path.clone(), config })
     }
 }
 
-priv fn ConfigFinder.config_for(mut f: ConfigFinder, mut found: Targets, folder: str) -> u64 needs { std.sys.Fs } {
+priv fn ConfigFinder.config_for(
+    mut f: ConfigFinder,
+    mut found: Targets,
+    folder: str,
+) -> u64 needs { std.sys.Fs } {
     if f.known.get_view(folder) is .Some(index) {
         return index.to_owned()
     }
@@ -101,7 +133,11 @@ priv fn ConfigFinder.config_for(mut f: ConfigFinder, mut found: Targets, folder:
             index = found.configs.len() - 1
         } catch {
             ConfigError { reason } => {
-                let shown = if own.starts_with("${f.here}/") { own[f.here.len() + 1..].clone() } else { own }
+                let shown = if own.starts_with("${f.here}/") {
+                    own[f.here.len() + 1..].clone()
+                } else {
+                    own
+                }
                 found.bad_configs.push("$shown:$reason")
             }
         }
@@ -113,7 +149,9 @@ priv fn ConfigFinder.config_for(mut f: ConfigFinder, mut found: Targets, folder:
 }
 
 /// The style for text from standard input: this folder's, or the one `--config` names.
-pub fn folder_style(config_path: str) -> Style needs { std.sys.Fs } fails { ConfigError } {
+pub fn folder_style(
+    config_path: str,
+) -> Style needs { std.sys.Fs } fails { ConfigError } {
     let here = std.sys.Fs.resolve(".") ?? "/"
     if config_path != "" {
         return read_config(config_path, here)?.style
@@ -142,12 +180,17 @@ priv fn own_config(folder: str) -> str needs { std.sys.Fs } {
     ""
 }
 
-priv fn read_config(path: str, folder: str) -> Config needs { std.sys.Fs } fails { ConfigError } {
-    let text = try {
-        std.sys.Fs.read_text(path)?
-    } catch {
-        std.sys.IoError { .. } => fail ConfigError { reason: " can't read this config" }
-        std.Malformed { .. } => fail ConfigError { reason: " this config is not UTF-8" }
+priv fn read_config(
+    path: str,
+    folder: str,
+) -> Config needs { std.sys.Fs } fails { ConfigError } {
+    let text = try { std.sys.Fs.read_text(path)? } catch {
+        std.sys.IoError { .. } => fail ConfigError {
+            reason: " can't read this config"
+        }
+        std.Malformed { .. } => fail ConfigError {
+            reason: " this config is not UTF-8"
+        }
     }
     let config = Config.parse(text)?
     config.folder = folder.clone()
@@ -156,17 +199,30 @@ priv fn read_config(path: str, folder: str) -> Config needs { std.sys.Fs } fails
 
 priv fn folder_of(path: str) -> str {
     let folder = std.path.parent(path) ?? "/"
-    if folder == "" { "/" } else { folder }
+    if folder == "" {
+        "/"
+    } else {
+        folder
+    }
 }
 
 /// Writes a first config into the current folder and returns its name.
-pub fn write_first_config() -> str needs { std.sys.Fs } fails { ConfigError, std.sys.IoError } {
+pub fn write_first_config() -> str needs { std.sys.Fs } fails {
+    ConfigError
+    std.sys.IoError
+} {
     let old = own_config(".")
     if old != "" {
         fail ConfigError { reason: "there is a config already: $old" }
     }
     let manifest = std.sys.Fs.read_text("package.blood") ?? ""
-    let name = CONFIG_NAMES[if manifest != "" && package_reads_its_folder(manifest) { 1 } else { 0 }]
+    let name = CONFIG_NAMES[if manifest != ""
+        && package_reads_its_folder(manifest)
+    {
+        1
+    } else {
+        0
+    }]
     std.sys.Fs.write_atomic(name, FIRST_CONFIG)?
     name.clone()
 }

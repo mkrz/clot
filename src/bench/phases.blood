@@ -5,7 +5,11 @@ pub fn main() -> u8 fails { std.sys.IoError } {
     provide { std.sys.Host } {
         let args = std.os.args()
         let list = std.sys.Fs.read_text(args[0]) ?? ""
-        let rounds = if args.len() > 1 { std.num.parse_u64(args[1]) ?? 1 } else { 1 }
+        let rounds = if args.len() > 1 {
+            std.num.parse_u64(args[1]) ?? 1
+        } else {
+            1
+        }
         let sources: Vec<std.bytes.Bytes> = []
         let total: u64 = 0
         for path in list.lines() {
@@ -20,9 +24,10 @@ pub fn main() -> u8 fails { std.sys.IoError } {
             let f = clot.Formatter.new()
             let spent: [u64; 3] = [0; 3]
             for source in sources {
-                let times = f.timed(source.view_of(), source.len() - clot.PADDING) catch {
-                    clot.SyntaxError { .. } => continue
-                }
+                let times = f.timed(
+                    source.view_of(),
+                    source.len() - clot.PADDING,
+                ) catch { clot.SyntaxError { .. } => continue }
                 for i in 0..3 {
                     spent[i] += times[i]
                 }

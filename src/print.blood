@@ -129,7 +129,13 @@ pub fn Printer.flush(mut w: Printer, src: [u8]) {
 /// Whether the source has exactly the decided gap before byte `lo`.
 @inline(always)
 @overflow(wrap)
-pub fn Printer.gap_matches(w: Printer, src: [u8], lo: u64, gap: u8, plain: bool) -> bool {
+pub fn Printer.gap_matches(
+    w: Printer,
+    src: [u8],
+    lo: u64,
+    gap: u8,
+    plain: bool,
+) -> bool {
     if lo - w.run_hi != w.breaks + w.spaces {
         return false
     }
@@ -139,7 +145,9 @@ pub fn Printer.gap_matches(w: Printer, src: [u8], lo: u64, gap: u8, plain: bool)
     if !plain {
         return w.same_blanks(src)
     }
-    line_breaks(gap) == w.breaks && src[w.run_hi] == '\n' && (w.breaks == 1 || src[w.run_hi + 1] == '\n')
+    line_breaks(gap) == w.breaks
+        && src[w.run_hi] == '\n'
+        && (w.breaks == 1 || src[w.run_hi + 1] == '\n')
 }
 
 /// Compares the decided line breaks and spaces with the source byte by byte: the file has other
@@ -158,7 +166,15 @@ pub fn Printer.same_blanks(w: Printer, src: [u8]) -> bool {
 
 /// Puts the source bytes `lo..hi` after the decided gap.
 @inline(always)
-pub fn Printer.put(mut w: Printer, src: [u8], lo: u64, hi: u64, gap: u8, plain: bool, style: Style) {
+pub fn Printer.put(
+    mut w: Printer,
+    src: [u8],
+    lo: u64,
+    hi: u64,
+    gap: u8,
+    plain: bool,
+    style: Style,
+) {
     if !w.gap_matches(src, lo, gap, plain) {
         w.write_gap(src, style)
         w.run_lo = lo
@@ -180,7 +196,13 @@ pub fn Printer.new_line(mut w: Printer, blank: bool, style: Style) {
 /// Decides the gap before the next token and writes the comments that stand there.
 @inline(always)
 @overflow(wrap)
-pub fn Printer.gap(mut w: Printer, src: [u8], found: Lexed, step: u64, style: Style) {
+pub fn Printer.gap(
+    mut w: Printer,
+    src: [u8],
+    found: Lexed,
+    step: u64,
+    style: Style,
+) {
     let gap = step & GAP_MASK
     let t = found.tokens[w.token]
     if t.flags & HAS_COMMENT != 0 || w.line_ended {
@@ -207,12 +229,23 @@ pub fn Printer.gap(mut w: Printer, src: [u8], found: Lexed, step: u64, style: St
             return
         }
     }
-    w.new_line((gap == HARD_ITEM || gap == SOFT_ITEM) && t.gap >= BLANK_LINE && w.token > 0, style)
+    w.new_line(
+        (gap == HARD_ITEM || gap == SOFT_ITEM)
+            && t.gap >= BLANK_LINE
+            && w.token > 0,
+        style,
+    )
 }
 
 @inline(never)
 @overflow(wrap)
-pub fn Printer.gap_with_comments(mut w: Printer, src: [u8], found: Lexed, gap: u64, style: Style) {
+pub fn Printer.gap_with_comments(
+    mut w: Printer,
+    src: [u8],
+    found: Lexed,
+    gap: u64,
+    style: Style,
+) {
     let t = found.tokens[w.token]
     let at_close = t.kind is .RParen | .RBracket | .RBrace | .End
     let keeps_blank = gap == HARD_ITEM || gap == SOFT_ITEM
@@ -222,7 +255,9 @@ pub fn Printer.gap_with_comments(mut w: Printer, src: [u8], found: Lexed, gap: u
     }
     if t.flags & HAS_COMMENT != 0 {
         let first = true
-        while w.comment < found.comments.len() && found.comments[w.comment].lo < t.lo {
+        while w.comment < found.comments.len()
+            && found.comments[w.comment].lo < t.lo
+        {
             let c = found.comments[w.comment]
             w.comment += 1
             if first && c.gap <= GAP_BLANKS && w.token > 0 && !w.line_ended {
@@ -232,9 +267,20 @@ pub fn Printer.gap_with_comments(mut w: Printer, src: [u8], found: Lexed, gap: u
                 w.breaks = 0
                 w.spaces = 0
             } else {
-                w.new_line(c.gap >= BLANK_LINE && (!first || keeps_blank || (at_close && gap >= SOFT)), style)
+                w.new_line(
+                    c.gap >= BLANK_LINE
+                        && (!first || keeps_blank || (at_close && gap >= SOFT)),
+                    style,
+                )
             }
-            w.put(src, c.lo.to_u64(), c.hi.to_u64(), c.gap, found.plain_blanks, style)
+            w.put(
+                src,
+                c.lo.to_u64(),
+                c.hi.to_u64(),
+                c.gap,
+                found.plain_blanks,
+                style,
+            )
             first = false
         }
     }
@@ -255,14 +301,23 @@ pub fn Printer.take(mut w: Printer, src: [u8], found: Lexed, style: Style) {
     } else {
         let odd = found.odd[w.odd]
         w.odd += 1
-        w.column = if odd.lines { odd.last.to_u64() } else { w.column + odd.first.to_u64() }
+        w.column = if odd.lines {
+            odd.last.to_u64()
+        } else {
+            w.column + odd.first.to_u64()
+        }
     }
 }
 
 /// Leaves one token out.
 @inline(never)
 @overflow(wrap)
-pub fn Printer.drop_token(mut w: Printer, src: [u8], found: Lexed, style: Style) {
+pub fn Printer.drop_token(
+    mut w: Printer,
+    src: [u8],
+    found: Lexed,
+    style: Style,
+) {
     let t = found.tokens[w.token]
     if t.flags & HAS_COMMENT != 0 {
         w.gap_with_comments(src, found, TIGHT, style)
@@ -282,8 +337,16 @@ pub fn Printer.drop_token(mut w: Printer, src: [u8], found: Lexed, style: Style)
 
 @inline(always)
 @overflow(wrap)
-pub fn Printer.comma(mut w: Printer, src: [u8], found: Lexed, step: u64, style: Style) {
-    let wanted = step & (if w.mode is .Broken { COMMA_BROKEN } else { COMMA_FLAT }) != 0
+pub fn Printer.comma(
+    mut w: Printer,
+    src: [u8],
+    found: Lexed,
+    step: u64,
+    style: Style,
+) {
+    let wanted = step
+        & (if w.mode is .Broken { COMMA_BROKEN } else { COMMA_FLAT })
+        != 0
     if step & COMMA_WRITTEN != 0 {
         if wanted {
             w.gap(src, found, TIGHT, style)
@@ -313,12 +376,22 @@ pub fn Printer.open(mut w: Printer, step: u64, next: u64, style: Style) {
     if step & GROUP_LAST != 0 && w.mode is .Hugged {
         tail = (if tail == 0 { 1 } else { tail }) + w.tail
     }
-    let left = if style.line_width > w.column { style.line_width - w.column } else { 0 }
+    let left = if style.line_width > w.column {
+        style.line_width - w.column
+    } else {
+        0
+    }
     let flat = (step >> FLAT_SHIFT) & FLAT_MAX
     w.mode = if step & GROUP_HARD == 0 && flat + tail <= left {
         .Flat
-    } else if step & GROUP_HUG != 0 && step >> HEAD_SHIFT <= left
-        && (step & GROUP_HUG_LATE == 0 || (w.indent + 1) * style.indent_width + (next >> LAST_SHIFT) >= style.line_width) {
+    } else if step & GROUP_HUG != 0
+        && step >> HEAD_SHIFT <= left
+        && (
+            step & GROUP_HUG_LATE == 0
+                || (w.indent + 1) * style.indent_width + (next >> LAST_SHIFT)
+                    >= style.line_width
+        )
+    {
         .Hugged
     } else {
         .Broken
@@ -328,7 +401,14 @@ pub fn Printer.open(mut w: Printer, step: u64, next: u64, style: Style) {
 
 /// Prints the whole file. Afterwards `w.changed` says whether `w.out` differs from the source.
 @overflow(wrap)
-pub fn Printer.print(mut w: Printer, src: [u8], n: u64, found: Lexed, ops: [u64], style: Style) {
+pub fn Printer.print(
+    mut w: Printer,
+    src: [u8],
+    n: u64,
+    found: Lexed,
+    ops: [u64],
+    style: Style,
+) {
     let i: u64 = 0
     while i < ops.len() {
         let step = ops[i]
@@ -354,22 +434,36 @@ pub fn Printer.print(mut w: Printer, src: [u8], n: u64, found: Lexed, ops: [u64]
                 if step & INDENT != 0 {
                     w.indent += 1
                 }
-                if step & (INDENT_ITEMS | DEDENT_ITEMS) != 0 && !(w.mode is .Hugged) {
-                    w.indent = if step & INDENT_ITEMS != 0 { w.indent + 1 } else { w.indent - 1 }
+                if step & (INDENT_ITEMS | DEDENT_ITEMS) != 0
+                    && !(w.mode is .Hugged)
+                {
+                    w.indent = if step & INDENT_ITEMS != 0 {
+                        w.indent + 1
+                    } else {
+                        w.indent - 1
+                    }
                 }
             }
             OP_KEEP => {
                 let count = (step >> KEEP_TOKENS_SHIFT) & KEEP_MAX
                 let first = found.tokens[w.token]
                 let last = found.tokens[w.token + count - 1]
-                let width = (last.hi - first.lo).to_u64() + ((step >> KEEP_TAIL_SHIFT) & KEEP_TAIL_MASK)
+                let width = (last.hi - first.lo).to_u64()
+                    + ((step >> KEEP_TAIL_SHIFT) & KEEP_TAIL_MASK)
                 if w.column + width > style.line_width {
                     if step >> KEEP_STEPS_SHIFT == 0 {
                         w.overflowed = true
                         return
                     }
                 } else {
-                    w.put(src, first.lo.to_u64(), last.hi.to_u64(), first.gap, found.plain_blanks, style)
+                    w.put(
+                        src,
+                        first.lo.to_u64(),
+                        last.hi.to_u64(),
+                        first.gap,
+                        found.plain_blanks,
+                        style,
+                    )
                     w.column += (last.hi - first.lo).to_u64()
                     w.token += count
                     i += step >> KEEP_STEPS_SHIFT
@@ -387,7 +481,13 @@ pub fn Printer.print(mut w: Printer, src: [u8], n: u64, found: Lexed, ops: [u64]
 
 /// The comments after the last token and the end of the file.
 @overflow(wrap)
-pub fn Printer.finish(mut w: Printer, src: [u8], n: u64, found: Lexed, style: Style) {
+pub fn Printer.finish(
+    mut w: Printer,
+    src: [u8],
+    n: u64,
+    found: Lexed,
+    style: Style,
+) {
     if found.tokens[w.token].flags & HAS_COMMENT != 0 {
         w.indent = 0
         w.gap_with_comments(src, found, HARD_ITEM, style)

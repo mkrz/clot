@@ -13,12 +13,9 @@ pub fn main() -> u8 {
 }
 
 /// Runs one command line and returns the exit code.
-pub fn run(args: [str]) -> u8 needs {
-    std.sys.Fs
-    std.sys.Stdio
-    std.sys.Env
-    std.tasks.Tasks
-} {
+pub fn run(
+    args: [str],
+) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.tasks.Tasks } {
     let options = Options.parse(args) catch {
         UsageError { reason } => {
             std.sys.Stdio.eprintln("clot: $reason")
@@ -39,9 +36,7 @@ priv fn say(text: str) -> u8 needs { std.sys.Stdio } {
     try {
         let _ = std.sys.Stdio.write_out_or_broken_pipe(text)?
         0
-    } catch {
-        std.sys.IoError { .. } => 2
-    }
+    } catch { std.sys.IoError { .. } => 2 }
 }
 
 priv fn init() -> u8 needs { std.sys.Fs, std.sys.Stdio } {
@@ -59,7 +54,9 @@ priv fn complain(reason: str) -> u8 needs { std.sys.Stdio } {
     2
 }
 
-priv fn format_stdin(options: Options) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
+priv fn format_stdin(
+    options: Options,
+) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
     let source = std.sys.Stdio.read_all_bytes(MAX_SIZE) catch {
         std.sys.IoError { .. } => return complain("can't read standard input")
     }
@@ -69,7 +66,11 @@ priv fn format_stdin(options: Options) -> u8 needs { std.sys.Fs, std.sys.Stdio }
     let f = Formatter.new()
     let changed = f.format(mut source, style, options.check_stdin) catch {
         SyntaxError { at, reason } => {
-            std.sys.Stdio.eprintln(describe("<stdin>", source, SyntaxError { at, reason }))
+            std.sys.Stdio.eprintln(describe(
+                "<stdin>",
+                source,
+                SyntaxError { at, reason },
+            ))
             return 2
         }
     }
@@ -77,11 +78,13 @@ priv fn format_stdin(options: Options) -> u8 needs { std.sys.Fs, std.sys.Stdio }
         return if changed { 1 } else { 0 }
     }
     try {
-        std.sys.Stdio.write_out(if changed { f.result() } else { source.view_of() })?
+        std.sys.Stdio.write_out(if changed {
+            f.result()
+        } else {
+            source.view_of()
+        })?
         0
-    } catch {
-        std.sys.IoError { .. } => 2
-    }
+    } catch { std.sys.IoError { .. } => 2 }
 }
 
 /// What happened to one file.
@@ -98,12 +101,9 @@ priv struct Shift {
     complaints: Vec<(u64, str)> = []
 }
 
-priv fn format_files(options: Options) -> u8 needs {
-    std.sys.Fs
-    std.sys.Stdio
-    std.sys.Env
-    std.tasks.Tasks
-} {
+priv fn format_files(
+    options: Options,
+) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.tasks.Tasks } {
     let start = std.perf.now_ns()
     let targets = find_targets(options.paths, options.config)
     for problem in targets.problems {
@@ -116,16 +116,30 @@ priv fn format_files(options: Options) -> u8 needs {
         return 2
     }
     if targets.files.is_empty() {
-        return if targets.problems.is_empty() { complain("no Blood files here") } else { 2 }
+        return if targets.problems.is_empty() {
+            complain("no Blood files here")
+        } else {
+            2
+        }
     }
     let check = options.action is .Check
     let next = std.sync.Atomic.new<u64>(0)
     // A thread is only worth its start for a few files.
-    let wanted = if options.threads > 0 { options.threads } else { std.tasks.Tasks.width() }
+    let wanted = if options.threads > 0 {
+        options.threads
+    } else {
+        std.tasks.Tasks.width()
+    }
     let workers = std.num.min(wanted, targets.files.len() / 4 + 1)
-    let shifts = std.tasks.run_workers(workers) { _ => work(targets, next, check) }
+    let shifts = std.tasks.run_workers(workers) { _ =>
+        work(targets, next, check)
+    }
 
-    let summary = Summary { check, files: targets.files.len(), failed: targets.problems.len() }
+    let summary = Summary {
+        check
+        files: targets.files.len()
+        failed: targets.problems.len()
+    }
     let fates: Vec<Fate> = Vec.filled(targets.files.len(), .Unchanged)
     let complaints: Vec<(u64, str)> = []
     for shift in shifts {
@@ -151,7 +165,11 @@ priv fn format_files(options: Options) -> u8 needs {
 }
 
 /// Takes files until none are left.
-priv fn work(targets: Targets, next: std.sync.Atomic<u64>, check: bool) -> Shift needs { std.sys.Fs } {
+priv fn work(
+    targets: Targets,
+    next: std.sync.Atomic<u64>,
+    check: bool,
+) -> Shift needs { std.sys.Fs } {
     let shift = Shift {}
     let f = Formatter.new()
     let source = std.bytes.Bytes.new()
@@ -162,10 +180,19 @@ priv fn work(targets: Targets, next: std.sync.Atomic<u64>, check: bool) -> Shift
         }
         let target = targets.files[index]
         let fate: Fate = try {
-            format_one(mut f, mut source, target.path, targets.configs[target.config].style, check)?
+            format_one(
+                mut f,
+                mut source,
+                target.path,
+                targets.configs[target.config].style,
+                check,
+            )?
         } catch {
             SyntaxError { at, reason } => {
-                shift.complaints.push((index, describe(target.path, source, SyntaxError { at, reason })))
+                shift.complaints.push((
+                    index,
+                    describe(target.path, source, SyntaxError { at, reason }),
+                ))
                 .Failed
             }
             std.sys.IoError { kind, .. } => {
@@ -197,13 +224,14 @@ priv fn format_one(
 
 /// Swaps in the new text in one step, so a crash or a full disk never leaves half a file. Links
 /// stay links and the file keeps its permissions.
-priv fn replace_file(path: str, text: [u8]) needs { std.sys.Fs } fails { std.sys.IoError } {
+priv fn replace_file(
+    path: str,
+    text: [u8],
+) needs { std.sys.Fs } fails { std.sys.IoError } {
     let real = std.sys.Fs.resolve(path)?
     let mode = std.sys.Fs.stat(real)?.mode
     let file = std.sys.AtomicFile.create(real, mode.to_u32() & 0o7777)?
-    try {
-        file.write_all(text)?
-    } catch {
+    try { file.write_all(text)? } catch {
         std.sys.IoError { path: at, kind } => {
             std.sys.AtomicFile.abort(move file)
             fail std.sys.IoError { path: at, kind }

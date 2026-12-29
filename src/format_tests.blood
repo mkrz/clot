@@ -1,0 +1,313 @@
+/// The style, rule by rule. Every case also has to stay as it is on a second run, and the line
+/// scanner must not change the result.
+namespace clot
+
+priv fn format_text(source: str, style: Style) -> str fails { SyntaxError } {
+    let bytes = std.bytes.Bytes.new()
+    bytes.push_str(source)
+    let f = Formatter.new()
+    if f.format(mut bytes, style, false)? {
+        std.text.from_utf8_lossy(f.result())
+    } else {
+        source.clone()
+    }
+}
+
+priv fn formatted(source: str, style: Style) -> str fails { SyntaxError } {
+    let result = format_text(source, style)?
+    assert format_text(result, style)? == result
+    let slow = Formatter.new()
+    slow.without_scanner()
+    let bytes = std.bytes.Bytes.new()
+    bytes.push_str(source)
+    let changed = slow.format(mut bytes, style, false)?
+    assert (if changed {
+        std.text.from_utf8_lossy(slow.result())
+    } else {
+        source.clone()
+    })
+        == result
+    result
+}
+
+priv fn assert_becomes(source: str, wanted: str) fails { SyntaxError } {
+    let result = formatted(source, Style {})?
+    assert result == wanted
+}
+
+/// Code that already has the style.
+priv fn assert_stays(source: str) fails { SyntaxError } {
+    assert_becomes(source, source)?
+}
+
+test "statements get lines of their own and lose their semicolons" {
+    assert_becomes("fn f() { let a = 1; g(a); a }", """
+        fn f() {
+            let a = 1
+            g(a)
+            a
+        }
+
+        """)?
+}
+
+test "a body with one short expression stays on the line" {
+    assert_becomes(
+        "pub fn add(a: u64,b: u64)->u64{a+b}",
+        "pub fn add(a: u64, b: u64) -> u64 { a + b }\n",
+    )?
+}
+
+test "parameters break one per line with a trailing comma" {
+    assert_becomes(
+        "fn put(mut store: Store, move key: Vec<u8>, move value: Vec<u8>) -> Option<Vec<u8>> { x }",
+        """
+        fn put(
+            mut store: Store,
+            move key: Vec<u8>,
+            move value: Vec<u8>,
+        ) -> Option<Vec<u8>> { x }
+
+        """,
+    )?
+}
+
+test "a statement-level if always opens and a short value if stays inline" {
+    assert_becomes(
+        "fn f(a: u64) -> u64 { if a == 0 { return 1 }\nlet b = if a > 2 { 3 } else { 4 }\nb }",
+        """
+        fn f(a: u64) -> u64 {
+            if a == 0 {
+                return 1
+            }
+            let b = if a > 2 { 3 } else { 4 }
+            b
+        }
+
+        """,
+    )?
+}
+
+test "an operator chain breaks before its loosest operators and puts the brace below" {
+    assert_becomes(
+        "fn f() { if first_condition(a) && second_condition(b) || third_condition(c) && fourth(d) { g() } }",
+        """
+        fn f() {
+            if first_condition(a) && second_condition(b)
+                || third_condition(c) && fourth(d)
+            {
+                g()
+            }
+        }
+
+        """,
+    )?
+}
+
+test "a line break after the brace keeps a literal open" {
+    assert_stays("""
+        const A: Pos = Pos { line: 0, col: 1 }
+        const B: Pos = Pos {
+            line: 0
+            col: 1
+        }
+
+        """)?
+}
+
+test "three calls in a row break at the dots when they don't fit" {
+    assert_becomes(
+        "fn f() { let names = people.filter { p => p.active }.map { p => p.name.clone() }.sorted_by_name() }",
+        """
+        fn f() {
+            let names = people.filter { p => p.active }
+                .map { p => p.name.clone() }
+                .sorted_by_name()
+        }
+
+        """,
+    )?
+}
+
+test "a last argument that has to break hugs the call" {
+    assert_becomes(
+        "fn f() { out.push(Token { kind: Kind.Word, start: position, length: end - position, line: line }) }",
+        """
+        fn f() {
+            out.push(Token {
+                kind: Kind.Word
+                start: position
+                length: end - position
+                line: line
+            })
+        }
+
+        """,
+    )?
+}
+
+test "match arms get a line each and long guards their own" {
+    assert_becomes(
+        "fn f() { match x { .A => 1, .B(n) if n > 2 => { g(); 2 }, _ => 3 } }",
+        """
+        fn f() {
+            match x {
+                .A => 1
+                .B(n) if n > 2 => {
+                    g()
+                    2
+                }
+                _ => 3
+            }
+        }
+
+        """,
+    )?
+}
+
+test "numbers fill their lines" {
+    let numbers = "100, 200, 300, 400, ".repeat(6)
+    let result = formatted("const N: [u64; 24] = [$numbers]", Style {})?
+    assert result.lines().len() == 4
+    assert result.contains("\n    100, 200, 300, 400, 100, 200, 300, 400,")
+}
+
+test "comments stay where they are and blank lines shrink to one" {
+    assert_becomes(
+        "// top\n\n\n/// doc\nfn f() {\n\n  // first\n  a() // same line\n\n\n  // last\n}\n// end",
+        """
+        // top
+
+        /// doc
+        fn f() {
+            // first
+            a() // same line
+
+            // last
+        }
+        // end
+
+        """,
+    )?
+}
+
+test "a trailing comma or semicolon that means something stays" {
+    assert_stays("const ONE: (u64,) = (1,)\nimpl Show for Name;\n")?
+    assert_stays("""
+        fn f(x: Row) {
+            match x {
+                Row { a: 1, .. } => continue,
+                (b, _) => ()
+            }
+        }
+
+        """)?
+}
+
+test "a pattern keeps the comma between a number and its rest" {
+    let long = "fn f() { match x { Some.Very.Long.Path.To.A.Variant { first_field, second: 1, .. } => value_of(it) } }"
+    assert formatted(
+        long,
+        Style { line_width: 60 },
+    )?.contains("second: 1,\n            ..")
+}
+
+test "type arguments and comparisons keep their own spacing" {
+    assert_becomes(
+        "fn f(){let a=Vec.new < Vec<u64>>();let b=a<c;let d=x>>2;let e=x>=y}",
+        """
+        fn f() {
+            let a = Vec.new<Vec<u64>>()
+            let b = a < c
+            let d = x >> 2
+            let e = x >= y
+        }
+
+        """,
+    )?
+}
+
+test "strings and comments are never touched" {
+    assert_stays("""
+        fn f() {
+            // no   change   ;
+            let a = "a  $${ b [ 0 ] }  $$$$c ;"
+            let r = r#"raw " text  "#
+        }
+
+        """)?
+    let block = "const T: str = \"\"\"\n      two\n        four\n      \"\"\"\n"
+    assert_stays(block)?
+}
+
+test "quotes with splices keep their dollars" {
+    assert_becomes(
+        "fn d() -> Quote { quote { $$name { ..$$body }; f($$(a+1), ..$$rest) } }",
+        """
+        fn d() -> Quote {
+            quote {
+                $$name { ..$$body }
+                f($$(a + 1), ..$$rest)
+            }
+        }
+
+        """,
+    )?
+}
+
+test "a manifest is one value" {
+    assert_becomes(
+        "Package{name:\"app\",deps:[Dep{name:\"csv\",source:.Blood}]}",
+        "Package { name: \"app\", deps: [Dep { name: \"csv\", source: .Blood }] }\n",
+    )?
+}
+
+test "width, indent and tabs follow the style" {
+    let source = "fn f() { let a = 1; a }"
+    assert formatted(source, Style { indent_width: 2 })?
+        == "fn f() {\n  let a = 1\n  a\n}\n"
+    assert formatted(source, Style { use_tabs: true })?
+        == "fn f() {\n\tlet a = 1\n\ta\n}\n"
+    assert formatted("fn f() { g(aaaa, bbbb) }", Style { line_width: 16 })?
+        == "fn f() {\n    g(\n        aaaa,\n        bbbb,\n    )\n}\n"
+}
+
+test "line ends follow the style" {
+    assert formatted("fn f() {\r\n    a()\r\n    b()\r\n}\r\n", Style {})?
+        == "fn f() {\n    a()\n    b()\n}\n"
+    let crlf = Style { crlf: true }
+    assert formatted("fn f() {\n    a()\n    b()\n}\n", crlf)?
+        == "fn f() {\r\n    a()\r\n    b()\r\n}\r\n"
+    assert formatted("fn f() { a() }\n", Style { final_newline: false })?
+        == "fn f() { a() }"
+}
+
+test "an empty file stays empty" {
+    assert_stays("")?
+}
+
+priv fn refusal(source: str) -> str {
+    try {
+        let _ = format_text(source, Style {})?
+        "none"
+    } catch { SyntaxError { at, reason } => "$at: $reason" }
+}
+
+test "broken code is refused with its place" {
+    assert refusal("fn f( {") == "6: this bracket is never closed"
+    assert refusal("fn f() }") == "7: this bracket closes nothing"
+    assert refusal("fn f() { let a = \"x }")
+        == "17: this string is never closed"
+    assert refusal("fn f() { a b }")
+        == "11: expected a new line or `;`, but something else is here"
+    assert refusal("fn f() { a + }").starts_with("13: expected a value after the operator")
+    assert refusal("let a = 1").starts_with("0: no item starts like this")
+    assert refusal("fn f() { # }").contains("starts no Blood token")
+    assert refusal("fn f() { é }").contains("non-ASCII")
+    assert refusal("fn f() { match x { 1 .. => 2 } }").contains("no range patterns")
+}
+
+test "deep nesting is refused, not a crash" {
+    let deep = "fn f() { ${"(".repeat(400)}1${")".repeat(400)} }"
+    assert refusal(deep).contains("nested too deeply")
+}

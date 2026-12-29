@@ -23,10 +23,10 @@ pub fn Config.parse(text: str) -> Config fails { ConfigError } {
     source.push_str(text)
     source.resize(text.len() + PADDING, 0)
     let found = Lexed {}
-    try {
-        lex(source.view_of(), text.len(), mut found)?
-    } catch {
-        SyntaxError { at, reason } => fail ConfigError { reason: "${line_of(text, at.to_u64())}: $reason" }
+    try { lex(source.view_of(), text.len(), mut found)? } catch {
+        SyntaxError { at, reason } => fail ConfigError {
+            reason: "${line_of(text, at.to_u64())}: $reason"
+        }
     }
     let r = ConfigReader { text: text.clone(), tokens: move found.tokens }
     r.read()?
@@ -44,10 +44,16 @@ priv fn ConfigReader.word(r: ConfigReader) -> str {
 }
 
 priv fn ConfigReader.wrong(r: ConfigReader, reason: str) -> ConfigError {
-    ConfigError { reason: "${line_of(r.text, r.tokens[r.at].lo.to_u64())}: $reason" }
+    ConfigError {
+        reason: "${line_of(r.text, r.tokens[r.at].lo.to_u64())}: $reason"
+    }
 }
 
-priv fn ConfigReader.expect(mut r: ConfigReader, kind: Kind, name: str) fails { ConfigError } {
+priv fn ConfigReader.expect(
+    mut r: ConfigReader,
+    kind: Kind,
+    name: str,
+) fails { ConfigError } {
     if r.tokens[r.at].kind != kind {
         fail r.wrong("expected $name")
     }
@@ -72,7 +78,10 @@ priv fn ConfigReader.read(mut r: ConfigReader) -> Config fails { ConfigError } {
     config
 }
 
-priv fn ConfigReader.setting(mut r: ConfigReader, mut config: Config) fails { ConfigError } {
+priv fn ConfigReader.setting(
+    mut r: ConfigReader,
+    mut config: Config,
+) fails { ConfigError } {
     let name = r.word()
     let name_at = r.at
     r.at += 1
@@ -96,7 +105,9 @@ priv fn ConfigReader.setting(mut r: ConfigReader, mut config: Config) fails { Co
             while !(r.tokens[r.at].kind is .RBracket) {
                 let text = r.word()
                 r.expect(.Text, "a pattern in quotes")?
-                config.ignore.push(walk.Glob.parse(text[1..text.len() - 1].clone()))
+                config.ignore.push(walk.Glob.parse(
+                    text[1..text.len() - 1].clone(),
+                ))
                 if r.tokens[r.at].kind is .Comma {
                     r.at += 1
                 }
@@ -110,8 +121,13 @@ priv fn ConfigReader.setting(mut r: ConfigReader, mut config: Config) fails { Co
     }
 }
 
-priv fn ConfigReader.number(mut r: ConfigReader, low: u64, high: u64) -> u64 fails { ConfigError } {
-    let n = std.num.parse_u64(r.word()) ?? fail r.wrong("expected a number from $low to $high")
+priv fn ConfigReader.number(
+    mut r: ConfigReader,
+    low: u64,
+    high: u64,
+) -> u64 fails { ConfigError } {
+    let n = std.num.parse_u64(r.word())
+        ?? fail r.wrong("expected a number from $low to $high")
     if n < low || n > high {
         fail r.wrong("expected a number from $low to $high")
     }
@@ -196,9 +212,7 @@ pub fn package_reads_its_folder(manifest: str) -> bool {
     source.push_str(manifest)
     source.resize(manifest.len() + PADDING, 0)
     let found = Lexed {}
-    try {
-        lex(source.view_of(), manifest.len(), mut found)?
-    } catch {
+    try { lex(source.view_of(), manifest.len(), mut found)? } catch {
         SyntaxError { .. } => return true
     }
     for i in 0..found.tokens.len() - 2 {

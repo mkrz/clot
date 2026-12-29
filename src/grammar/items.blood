@@ -186,7 +186,10 @@ pub fn Parser.generics(mut p: Parser) fails { SyntaxError } {
 }
 
 /// A body that always opens: `one` reads each entry.
-pub fn Parser.open_body(mut p: Parser, what: str) -> bool fails { SyntaxError } {
+pub fn Parser.open_body(
+    mut p: Parser,
+    what: str,
+) -> bool fails { SyntaxError } {
     p.gap = SPACE
     if !(p.kind() is .LBrace) {
         fail p.expected(what)
@@ -431,7 +434,11 @@ pub fn Parser.rows(mut p: Parser) fails { SyntaxError } {
     while p.kind() is .Needs | .Fails {
         p.take_spaced()
         p.gap = SPACE
-        if p.kind() is .LBrace { p.row()? } else { p.name()? }
+        if p.kind() is .LBrace {
+            p.row()?
+        } else {
+            p.name()?
+        }
     }
 }
 
@@ -462,7 +469,11 @@ pub fn Parser.function(mut p: Parser, owner: Owner) fails { SyntaxError } {
     p.generics()?
     p.params()?
     // The parameters break before anything after them does, so their tail runs to the body.
-    let params: Option<Closed> = if p.closed.len() > 0 { .Some(p.closed[p.closed.len() - 1]) } else { .None }
+    let params: Option<Closed> = if p.closed.len() > 0 {
+        .Some(p.closed[p.closed.len() - 1])
+    } else {
+        .None
+    }
     p.closed.clear()
     if p.kind() is .Arrow {
         p.result_type()?

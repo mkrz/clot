@@ -188,9 +188,7 @@ pub struct SyntaxError {
 
 /// Whether a word of this kind can name something without `r#`.
 @inline(always)
-pub fn Kind.is_name(k: Kind) -> bool {
-    k is .Word | .View || k >= .Assert
-}
+pub fn Kind.is_name(k: Kind) -> bool { k is .Word | .View || k >= .Assert }
 
 /// Whether a word of this kind can follow a `.`.
 @inline(always)
@@ -200,15 +198,17 @@ pub fn Kind.is_member(k: Kind) -> bool {
 
 /// Whether nothing stands between this token and the one before it.
 @inline(always)
-pub fn Token.touches(t: Token) -> bool {
-    t.gap == GAP_NONE
-}
+pub fn Token.touches(t: Token) -> bool { t.gap == GAP_NONE }
 
 /// How many line breaks a `gap` value stands for.
 @inline(always)
 @overflow(wrap)
 pub fn line_breaks(gap: u8) -> u64 {
-    if gap > GAP_BLANKS { (gap - GAP_BLANKS).to_u64() } else { 0 }
+    if gap > GAP_BLANKS {
+        (gap - GAP_BLANKS).to_u64()
+    } else {
+        0
+    }
 }
 
 /// How many kinds there are.

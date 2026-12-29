@@ -9,8 +9,13 @@ pub enum Voice {
 }
 
 pub fn Voice.of_terminal() -> Voice needs { std.sys.Stdio, std.sys.Env } {
-    let quiet = std.sys.Env.var("CI") is .Some(_) || std.sys.Env.var("NO_COLOR") is .Some(_)
-    if std.sys.Stdio.is_tty(1) && !quiet { .Lively } else { .Plain }
+    let quiet = std.sys.Env.var("CI") is .Some(_)
+        || std.sys.Env.var("NO_COLOR") is .Some(_)
+    if std.sys.Stdio.is_tty(1) && !quiet {
+        .Lively
+    } else {
+        .Plain
+    }
 }
 
 /// How a run ended.
@@ -36,7 +41,11 @@ pub fn Summary.exit_code(s: Summary) -> u8 {
 
 /// `1 file`, `2 files`.
 priv fn count(n: u64) -> str {
-    if n == 1 { "1 file" } else { "$n files" }
+    if n == 1 {
+        "1 file"
+    } else {
+        "$n files"
+    }
 }
 
 /// The text for standard output.
@@ -47,7 +56,11 @@ pub fn Summary.text(s: Summary, voice: Voice) -> str {
     let bleeding = s.check && changed > 0
     if bleeding {
         for path in s.changed {
-            out.push(if lively { "  \u{1b}[31m●\u{1b}[0m $path\n" } else { "$path\n" })
+            out.push(if lively {
+                "  \u{1b}[31m●\u{1b}[0m $path\n"
+            } else {
+                "$path\n"
+            })
         }
     }
     let line = if bleeding {

@@ -13,15 +13,18 @@ pub struct Formatter {
     priv has_converted: bool = false
 }
 
-pub fn Formatter.new() -> Formatter {
-    Formatter {}
-}
+pub fn Formatter.new() -> Formatter { Formatter {} }
 
 /// Formats the file in `source`. Returns whether the result differs from it; `Formatter.result`
 /// then holds the result, unless `check_only` asked for the answer alone.
 ///
 /// Adds `PADDING` zero bytes to `source` while it works and takes them away again.
-pub fn Formatter.format(mut f: Formatter, mut source: std.bytes.Bytes, style: Style, check_only: bool) -> bool fails { SyntaxError } {
+pub fn Formatter.format(
+    mut f: Formatter,
+    mut source: std.bytes.Bytes,
+    style: Style,
+    check_only: bool,
+) -> bool fails { SyntaxError } {
     let n = source.len()
     if n > MAX_SIZE {
         fail SyntaxError { at: 0, reason: "this file is too large" }
@@ -40,14 +43,22 @@ pub fn Formatter.format(mut f: Formatter, mut source: std.bytes.Bytes, style: St
 }
 
 /// Formats a file whose line ends aren't all plain `\n`, or shouldn't be.
-priv fn Formatter.convert(mut f: Formatter, source: [u8], style: Style) -> bool fails { SyntaxError } {
+priv fn Formatter.convert(
+    mut f: Formatter,
+    source: [u8],
+    style: Style,
+) -> bool fails { SyntaxError } {
     let unified = std.mem.take(mut f.unified)
     unified.clear()
     let i: u64 = 0
     while i < source.len() {
         if source[i] == '\r' {
             unified.push_byte('\n')
-            i += if i + 1 < source.len() && source[i + 1] == '\n' { 2 } else { 1 }
+            i += if i + 1 < source.len() && source[i + 1] == '\n' {
+                2
+            } else {
+                1
+            }
         } else {
             let end = std.bytes.find_byte(source, i, source.len(), '\r')
             unified.push_bytes(source[i..end])
@@ -58,13 +69,21 @@ priv fn Formatter.convert(mut f: Formatter, source: [u8], style: Style) -> bool 
     unified.resize(n + PADDING, 0)
     let changed = f.run(unified.view_of(), n, style, false)?
     f.converted.clear()
-    let result = if changed { f.printer.out.view_of() } else { unified.view_of()[..n] }
+    let result = if changed {
+        f.printer.out.view_of()
+    } else {
+        unified.view_of()[..n]
+    }
     let at: u64 = 0
     while at < result.len() {
         let end = std.bytes.find_byte(result, at, result.len(), '\n')
         f.converted.push_bytes(result[at..end])
         if end < result.len() {
-            f.converted.push_bytes(if style.crlf { b"\r\n"[..] } else { b"\n"[..] })
+            f.converted.push_bytes(if style.crlf {
+                b"\r\n"[..]
+            } else {
+                b"\n"[..]
+            })
         }
         at = end + 1
     }
@@ -78,7 +97,13 @@ pub const MAX_SIZE: u64 = 0x7FFF_0000
 
 /// Formats `src[..n]`, which `PADDING` zero bytes must follow. Returns whether the result differs;
 /// `Formatter.result` then holds it, unless `check_only` asked for the answer alone.
-pub fn Formatter.run(mut f: Formatter, src: [u8], n: u64, style: Style, check_only: bool) -> bool fails { SyntaxError } {
+pub fn Formatter.run(
+    mut f: Formatter,
+    src: [u8],
+    n: u64,
+    style: Style,
+    check_only: bool,
+) -> bool fails { SyntaxError } {
     lex(src, n, mut f.found)?
     f.parse(style, f.scans)?
     f.printer.start(n, check_only)
@@ -92,12 +117,14 @@ pub fn Formatter.run(mut f: Formatter, src: [u8], n: u64, style: Style, check_on
 }
 
 /// Turns off the line scanner, so tests can compare both ways to read a file.
-pub fn Formatter.without_scanner(mut f: Formatter) {
-    f.scans = false
-}
+pub fn Formatter.without_scanner(mut f: Formatter) { f.scans = false }
 
 /// Fills the parser's layout list. `scans` lets it take lines whole that already look right.
-priv fn Formatter.parse(mut f: Formatter, style: Style, scans: bool) fails { SyntaxError } {
+priv fn Formatter.parse(
+    mut f: Formatter,
+    style: Style,
+    scans: bool,
+) fails { SyntaxError } {
     std.mem.swap(mut f.found.tokens, mut f.parser.tokens)
     std.mem.swap(mut f.found.pairs, mut f.parser.pairs)
     std.mem.swap(mut f.found.odd, mut f.parser.odd)
@@ -113,19 +140,19 @@ priv fn Formatter.parse(mut f: Formatter, style: Style, scans: bool) fails { Syn
 
 /// The formatted text after `Formatter.format` returned `true`.
 pub fn Formatter.result(f: Formatter) -> [u8] from { f } {
-    if f.has_converted { f.converted.view_of() } else { f.printer.out.view_of() }
-}
-
-/// Formats a text, for callers that have one file and no buffers.
-pub fn format_text(text: str, style: Style) -> str fails { SyntaxError } {
-    let source = std.bytes.Bytes.new()
-    source.push_str(text)
-    let f = Formatter.new()
-    if f.format(mut source, style, false)? { std.text.from_utf8_lossy(f.result()) } else { text.clone() }
+    if f.has_converted {
+        f.converted.view_of()
+    } else {
+        f.printer.out.view_of()
+    }
 }
 
 /// Like `Formatter.run` for a check, but returns the nanoseconds spent to lex, parse and print.
-pub fn Formatter.timed(mut f: Formatter, src: [u8], n: u64) -> [u64; 3] fails { SyntaxError } {
+pub fn Formatter.timed(
+    mut f: Formatter,
+    src: [u8],
+    n: u64,
+) -> [u64; 3] fails { SyntaxError } {
     let start = std.perf.now_ns()
     lex(src, n, mut f.found)?
     let lexed = std.perf.now_ns()
