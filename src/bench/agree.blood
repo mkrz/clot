@@ -1,0 +1,70 @@
+/// Checks over a list of files that the line scanner never changes a result: `agree LIST`.
+///
+/// Each file is formatted with and without the scanner, once as it is and once more from the
+/// result. All results must be equal, and the second round must change nothing.
+namespace clot.bench.agree
+
+pub fn main() -> u8 fails { std.sys.IoError } {
+    provide { std.sys.Host } {
+        let list = std.sys.Fs.read_text(std.os.args()[0]) ?? ""
+        let fast = clot.Formatter.new()
+        let slow = clot.Formatter.new()
+        slow.without_scanner()
+        let wrong: u64 = 0
+        let files: u64 = 0
+        for path in list.lines() {
+            let source = std.bytes.Bytes.new()
+            std.sys.Fs.read_into(path, mut source)?
+            files += 1
+            let first = both(mut fast, mut slow, source) catch { Disagree { why } => {
+                std.sys.Stdio.eprintln("$path: $why")
+                wrong += 1
+                continue
+            } }
+            let second = both(mut fast, mut slow, first) catch { Disagree { why } => {
+                std.sys.Stdio.eprintln("$path, formatted: $why")
+                wrong += 1
+                continue
+            } }
+            if !std.bytes.eq(first, second) {
+                std.sys.Stdio.eprintln("$path: a second run changes it again")
+                wrong += 1
+            }
+        }
+        std.sys.Stdio.eprintln("$files files, $wrong wrong")
+        if wrong == 0 { 0 } else { 1 }
+    }
+}
+
+struct Disagree {
+    why: str
+}
+
+/// The result both ways agree on.
+fn both(
+    mut fast: clot.Formatter,
+    mut slow: clot.Formatter,
+    source: std.bytes.Bytes,
+) -> std.bytes.Bytes fails { Disagree } {
+    let a = once(mut fast, source)?
+    let b = once(mut slow, source)?
+    if !std.bytes.eq(a, b) {
+        let at: u64 = 0
+        while at < a.len() && at < b.len() && a.byte(at) == b.byte(at) {
+            at += 1
+        }
+        let from = if at > 60 { at - 60 } else { 0 }
+        let one = std.text.from_utf8_lossy(a.view_of()[from..std.num.min(at + 60, a.len())])
+        let other = std.text.from_utf8_lossy(b.view_of()[from..std.num.min(at + 60, b.len())])
+        fail Disagree { why: "the scanner changes the result\n--- with\n$one\n--- without\n$other" }
+    }
+    a
+}
+
+fn once(mut f: clot.Formatter, source: std.bytes.Bytes) -> std.bytes.Bytes fails { Disagree } {
+    let n = source.len()
+    let padded = source.clone()
+    padded.resize(n + clot.PADDING, 0)
+    let changed = f.run(padded.view_of(), n, clot.Style {}, false) catch { clot.SyntaxError { at, reason } => fail Disagree { why: "$at: $reason" } }
+    if changed { std.bytes.Bytes.from_vec(f.result().to_vec()) } else { source.clone() }
+}

@@ -197,6 +197,9 @@ pub fn Parser.attached(mut p: Parser, literals: bool) -> Shape fails { SyntaxErr
                 let after = p.kind_at(2)
                 let may_call = after is .LParen | .Lt | .LBrace
                 let mark = Mark { op: 0, slot: 0, level: 0, width: p.width, breaks: p.breaks, slot_width: 0 }
+                if may_call && p.closed.len() > 0 {
+                    mark.closed = p.closed[p.closed.len() - 1]
+                }
                 if may_call {
                     let _ = p.slot()
                     mark.op = p.ops.len()
@@ -620,7 +623,7 @@ pub fn Parser.call_args(mut p: Parser) fails { SyntaxError } {
         let breaks = p.breaks
         let width = p.width
         let commented = p.tokens[p.pos].flags & HAS_COMMENT != 0
-        let shape = p.argument()?
+        let shape = if p.on_new_line() && p.scan(.Argument) != .Unknown { p.line_shape } else { p.argument()? }
         count += 1
         if shape is .Body | .Closure {
             bodies += 1
@@ -758,7 +761,7 @@ pub fn Parser.list(mut p: Parser) fails { SyntaxError } {
         if p.kind() is .Range {
             p.take()
             p.splice()?
-        } else {
+        } else if numbers || !p.on_new_line() || p.scan(.ListItem) is .Unknown {
             let _ = p.expr()?
         }
         if first && p.kind() is .Semi {
@@ -852,7 +855,9 @@ pub fn Parser.literal(mut p: Parser) fails { SyntaxError } {
     p.ops.push(OP_SHIFT | INDENT)
     p.gap = SOFT_SPACE
     while !(p.kind() is .RBrace) {
-        if p.kind() is .Range {
+        if p.on_new_line() && p.scan(.Field) is .Line {
+            // Nothing left to read.
+        } else if p.kind() is .Range {
             p.take()
             if p.kind() is .Dollar && p.quotes > 0 { p.splice()? } else { let _ = p.expr()? }
         } else {

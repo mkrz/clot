@@ -6,6 +6,7 @@ pub struct Formatter {
     priv found: Lexed = Lexed {}
     priv parser: Parser = Parser {}
     priv printer: Printer = Printer {}
+    priv scans: bool = true
 }
 
 pub fn Formatter.new() -> Formatter {
@@ -16,20 +17,33 @@ pub fn Formatter.new() -> Formatter {
 /// `Formatter.result` then holds it, unless `check_only` asked for the answer alone.
 pub fn Formatter.run(mut f: Formatter, src: [u8], n: u64, style: Style, check_only: bool) -> bool fails { SyntaxError } {
     lex(src, n, mut f.found)?
-    std.mem.swap(mut f.found.tokens, mut f.parser.tokens)
-    std.mem.swap(mut f.found.odd, mut f.parser.odd)
-    let parsed = try f.parse()
-    std.mem.swap(mut f.found.tokens, mut f.parser.tokens)
-    std.mem.swap(mut f.found.odd, mut f.parser.odd)
-    parsed?
+    f.parse(style, f.scans)?
     f.printer.start(n, check_only)
     f.printer.print(src, n, f.found, f.parser.ops, style)
+    if f.printer.overflowed {
+        f.parse(style, false)?
+        f.printer.start(n, check_only)
+        f.printer.print(src, n, f.found, f.parser.ops, style)
+    }
     f.printer.changed
 }
 
-priv fn Formatter.parse(mut f: Formatter) fails { SyntaxError } {
+/// Turns off the line scanner, so tests can compare both ways to read a file.
+pub fn Formatter.without_scanner(mut f: Formatter) {
+    f.scans = false
+}
+
+/// Fills the parser's layout list. `scans` lets it take lines whole that already look right.
+priv fn Formatter.parse(mut f: Formatter, style: Style, scans: bool) fails { SyntaxError } {
+    std.mem.swap(mut f.found.tokens, mut f.parser.tokens)
+    std.mem.swap(mut f.found.odd, mut f.parser.odd)
     f.parser.start()
-    f.parser.file()?
+    f.parser.scans = scans
+    f.parser.line_width = style.line_width
+    let parsed = try f.parser.file()
+    std.mem.swap(mut f.found.tokens, mut f.parser.tokens)
+    std.mem.swap(mut f.found.odd, mut f.parser.odd)
+    parsed?
 }
 
 /// The formatted text after `Formatter.run` returned `true`.
@@ -51,12 +65,7 @@ pub fn Formatter.timed(mut f: Formatter, src: [u8], n: u64) -> [u64; 3] fails { 
     let start = std.perf.now_ns()
     lex(src, n, mut f.found)?
     let lexed = std.perf.now_ns()
-    std.mem.swap(mut f.found.tokens, mut f.parser.tokens)
-    std.mem.swap(mut f.found.odd, mut f.parser.odd)
-    let parsed = try f.parse()
-    std.mem.swap(mut f.found.tokens, mut f.parser.tokens)
-    std.mem.swap(mut f.found.odd, mut f.parser.odd)
-    parsed?
+    f.parse(Style {}, f.scans)?
     let laid_out = std.perf.now_ns()
     f.printer.start(n, true)
     f.printer.print(src, n, f.found, f.parser.ops, Style {})

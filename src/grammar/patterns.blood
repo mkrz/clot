@@ -150,7 +150,13 @@ pub fn Parser.field_end(mut p: Parser) fails { SyntaxError } {
     if !at_comma && !p.on_new_line() {
         fail p.expected("`,` or a new line")
     }
-    p.comma(if p.goes_on(next) { ALWAYS } else { COMMA_FLAT })
+    if p.goes_on(next) {
+        p.comma(ALWAYS)
+    } else {
+        // A broken list writes no comma here, so the item before it ends the line.
+        p.settle(0)
+        p.comma(COMMA_FLAT)
+    }
     p.gap = SOFT_ITEM
 }
 

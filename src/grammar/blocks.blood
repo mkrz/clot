@@ -34,6 +34,12 @@ pub fn Parser.open_brace(mut p: Parser) fails { SyntaxError } {
 
 /// The condition or value in front of a block, and the space after it.
 pub fn Parser.header(mut p: Parser) fails { SyntaxError } {
+    // If the keyword starts a line without starting a statement, it will move up a line.
+    let keyword = p.pos - 1
+    if (p.statement == keyword || !starts_line(p.tokens[keyword])) && p.scan(.Header) is .Brace {
+        p.gap = SPACE
+        return
+    }
     let _ = p.long_expr(false, true, true)?
     p.gap = SPACE
 }
@@ -50,6 +56,10 @@ pub fn Parser.block(mut p: Parser, style: BlockStyle) fails { SyntaxError } {
 @overflow(wrap)
 pub fn Parser.block_rest(mut p: Parser, style: BlockStyle) fails { SyntaxError } {
     p.enter()?
+    p.nesting += 1
+    defer {
+        p.nesting -= 1
+    }
     if p.kind() is .RBrace && p.tokens[p.pos].flags & HAS_COMMENT == 0 {
         p.take()
         p.leave()
@@ -83,10 +93,12 @@ pub fn Parser.block_rest(mut p: Parser, style: BlockStyle) fails { SyntaxError }
 
 pub fn Parser.statements(mut p: Parser) fails { SyntaxError } {
     while !(p.kind() is .RBrace) {
-        p.statement = p.pos
-        let line = p.begin()
-        p.one_statement()?
-        p.end(line, 0)
+        if !(p.scan(.Statement) is .Line) {
+            p.statement = p.pos
+            let line = p.begin()
+            p.one_statement()?
+            p.end(line, 0)
+        }
         let ended = p.kind() is .Semi
         if ended {
             p.semicolon()
@@ -288,6 +300,14 @@ pub fn Parser.arms(mut p: Parser, catching: bool) fails { SyntaxError } {
 
 /// `pattern if guard => value`. A guard that doesn't fit goes on its own line.
 pub fn Parser.arm(mut p: Parser) fails { SyntaxError } {
+    match p.scan(.Arm) {
+        .Line => return
+        .Brace => {
+            p.gap = SPACE
+            return p.block(.Inline)?
+        }
+        _ => {}
+    }
     p.flush_gap()
     let g = Group { op: p.slot(), width: p.width, breaks: p.breaks, odd_lines: p.odd_lines.len() }
     p.pattern(true)?

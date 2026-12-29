@@ -33,6 +33,9 @@ pub struct ChainStart {
 @inline(always)
 @overflow(wrap)
 pub fn Parser.mark_operator(mut p: Parser, level: u64) {
+    // Groups before the operator end their line here if the chain breaks. If it doesn't, they are
+    // flat anyway.
+    p.settle(0)
     let width = p.width
     let breaks = p.breaks
     let _ = p.slot()
@@ -91,7 +94,6 @@ pub fn Parser.finish_chain(mut p: Parser, start: ChainStart, keep_open: bool) {
     if shift != 0 {
         p.ops.push(OP_SHIFT | shift)
     }
-    p.settle_at_marks(start.marks, loosest)
     if shift != 0 {
         p.closed.push(Closed { op: segment_slot, width: p.width })
     }
@@ -146,29 +148,6 @@ pub fn Parser.finish_operand(
     DEDENT | CLOSE
 }
 
-/// Groups that closed before one of the chain's line breaks end their line there.
-@overflow(wrap)
-pub fn Parser.settle_at_marks(mut p: Parser, from: u64, level: u64) {
-    let kept: u64 = 0
-    for i in 0..p.closed.len() {
-        let c = p.closed[i]
-        let done = false
-        for j in from..p.marks.len() {
-            let m = p.marks[j]
-            if m.op > c.op && m.level == level && m.width >= c.width {
-                set_tail(mut p.ops, c, m.width, 0)
-                done = true
-                break
-            }
-        }
-        if !done {
-            p.closed[kept] = c
-            kept += 1
-        }
-    }
-    p.closed.truncate(kept)
-}
-
 /// Breaks before every `.call()` of a chain with three calls or more, except the first one after
 /// a plain path.
 @overflow(wrap)
@@ -178,30 +157,26 @@ pub fn Parser.finish_calls(mut p: Parser, g: Group, from: u64, plain_head: bool)
         let first = if plain_head { from + 1 } else { from }
         p.ops[p.dots[first].op - 1] = OP_SHIFT | INDENT
         for i in first..end {
-            soften(mut p.ops, p.dots[i].op, SOFT)
+            let dot = p.dots[i]
+            soften(mut p.ops, dot.op, SOFT)
+            if dot.closed.op != 0 {
+                // The arguments of the call before it end their line at this dot.
+                set_tail(mut p.ops, dot.closed, dot.width, 0)
+                p.forget(dot.closed)
+            }
         }
-        p.settle_at_dots(first)
         p.close(g)
     }
     p.dots.truncate(from)
 }
 
+/// Takes a group out of the list that still waits for its tail.
 @overflow(wrap)
-pub fn Parser.settle_at_dots(mut p: Parser, from: u64) {
+pub fn Parser.forget(mut p: Parser, c: Closed) {
     let kept: u64 = 0
     for i in 0..p.closed.len() {
-        let c = p.closed[i]
-        let done = false
-        for j in from..p.dots.len() {
-            let m = p.dots[j]
-            if m.op > c.op && m.width >= c.width {
-                set_tail(mut p.ops, c, m.width, 0)
-                done = true
-                break
-            }
-        }
-        if !done {
-            p.closed[kept] = c
+        if p.closed[i].op != c.op {
+            p.closed[kept] = p.closed[i]
             kept += 1
         }
     }

@@ -210,3 +210,128 @@ pub fn Token.touches(t: Token) -> bool {
 pub fn line_breaks(gap: u8) -> u64 {
     if gap > GAP_BLANKS { (gap - GAP_BLANKS).to_u64() } else { 0 }
 }
+
+/// How many kinds there are.
+pub const KIND_COUNT: u64 = 115
+
+/// The kind's position in `Kind`, for tables. Compiles to nothing.
+@inline(always)
+pub fn Kind.index(k: Kind) -> u64 {
+    match k {
+        .End => 0
+        .Word => 1
+        .Number => 2
+        .Text => 3
+        .Bytes => 4
+        .CText => 5
+        .Char => 6
+        .Pin => 7
+        .LParen => 8
+        .RParen => 9
+        .LBracket => 10
+        .RBracket => 11
+        .LBrace => 12
+        .RBrace => 13
+        .Comma => 14
+        .Semi => 15
+        .Colon => 16
+        .Dot => 17
+        .At => 18
+        .Dollar => 19
+        .Question => 20
+        .Assign => 21
+        .OpAssign => 22
+        .Range => 23
+        .RangeEq => 24
+        .Ellipsis => 25
+        .Arrow => 26
+        .FatArrow => 27
+        .Lt => 28
+        .Gt => 29
+        .Plus => 30
+        .Minus => 31
+        .Star => 32
+        .Slash => 33
+        .Percent => 34
+        .Amp => 35
+        .Pipe => 36
+        .Caret => 37
+        .Bang => 38
+        .Tilde => 39
+        .EqEq => 40
+        .NotEq => 41
+        .LtEq => 42
+        .Shl => 43
+        .AndAnd => 44
+        .OrOr => 45
+        .Coalesce => 46
+        .Wild => 47
+        .Namespace => 48
+        .Priv => 49
+        .Fn => 50
+        .Struct => 51
+        .Enum => 52
+        .Const => 53
+        .Test => 54
+        .Requires => 55
+        .Ensures => 56
+        .View => 57
+        .Mut => 58
+        .Move => 59
+        .Let => 60
+        .If => 61
+        .Else => 62
+        .Match => 63
+        .Loop => 64
+        .For => 65
+        .Recur => 66
+        .Continue => 67
+        .While => 68
+        .Return => 69
+        .Break => 70
+        .Region => 71
+        .SelfValue => 72
+        .SelfType => 73
+        .True => 74
+        .False => 75
+        .Assert => 76
+        .Fail => 77
+        .Try => 78
+        .Provide => 79
+        .Scope => 80
+        .Fork => 81
+        .All => 82
+        .Race => 83
+        .Quote => 84
+        .RaceOk => 85
+        .WithTimeout => 86
+        .Dyn => 87
+        .Buf => 88
+        .Simd => 89
+        .StringType => 90
+        .Substring => 91
+        .Is => 92
+        .As => 93
+        .In => 94
+        .Where => 95
+        .From => 96
+        .Needs => 97
+        .Fails => 98
+        .Catch => 99
+        .Extern => 100
+        .Service => 101
+        .Layer => 102
+        .Bundle => 103
+        .Default => 104
+        .Trait => 105
+        .Impl => 106
+        .Type => 107
+        .Linear => 108
+        .Defer => 109
+        .Copy => 110
+        .Errdefer => 111
+        .Shareable => 112
+        .Pub => 113
+        .Prop => 114
+    }
+}

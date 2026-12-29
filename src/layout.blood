@@ -34,8 +34,11 @@ priv const HARD_ITEM: u64 = 10 << 4
 priv const GAP_MASK: u64 = 15 << 4
 
 /// `OP_KEEP`: the source already has the next tokens as they look on one line. If they fit, take
-/// that many tokens as they are and skip the steps that lay them out.
-priv const KEEP_COMMA: u64 = 1 << 4
+/// that many tokens as they are and skip the steps that lay them out. Without such steps the line
+/// has to fit; if it doesn't, the whole file is laid out again without the line scanner.
+/// The tail is how many characters follow on the line.
+priv const KEEP_TAIL_SHIFT: u64 = 4
+priv const KEEP_TAIL_MASK: u64 = 3
 priv const KEEP_TOKENS_SHIFT: u64 = 8
 priv const KEEP_STEPS_SHIFT: u64 = 36
 priv const KEEP_MAX: u64 = (1 << 28) - 1
@@ -123,6 +126,8 @@ pub struct Mark {
     width: u64
     breaks: u64
     slot_width: u64
+    /// For a dot, the group that closed right before it.
+    closed: Closed = Closed { op: 0, width: 0 }
 }
 
 /// The token reader and layout writer the grammar works on. Reused from file to file.
@@ -140,6 +145,13 @@ pub struct Parser {
     width: u64 = 0
     /// Line breaks no group can avoid, counted.
     breaks: u64 = 0
+    /// Whether the line scanner may take whole lines, and what fits on one.
+    scans: bool = true
+    line_width: u64 = 80
+    /// The shape of the last argument that the scanner took.
+    line_shape: Shape = .Open
+    /// Blocks and bodies around the current token.
+    nesting: u64 = 0
     /// Tokens so far that the source spaces differently than one line would.
     misfits: u64 = 0
     /// Widths at the first line end of every token that spans lines.
@@ -175,6 +187,7 @@ pub fn Parser.start(mut p: Parser) {
     p.width = 0
     p.breaks = 0
     p.misfits = 0
+    p.nesting = 0
     p.odd_lines.clear()
     p.closed.clear()
     p.marks.clear()
@@ -244,16 +257,17 @@ priv fn set_tail(mut ops: Vec<u64>, c: Closed, width: u64, last: u64) {
 pub fn Parser.count_gap(mut p: Parser) {
     let gap = p.gap
     let space = (gap >> 4) & 1
-    p.width += space
-    if p.tokens[p.pos].gap.to_u64() != space {
+    let t = p.tokens[p.pos]
+    if t.gap.to_u64() != space {
         p.misfits += 1
     }
-    if gap >= SOFT {
+    if gap >= SOFT || t.flags & HAS_COMMENT != 0 {
         p.settle(0)
-        if gap >= HARD {
+        if gap >= HARD || t.flags & HAS_COMMENT != 0 {
             p.breaks += 1
         }
     }
+    p.width += space
 }
 
 /// Writes the pending gap on its own, so a group can open after it.
@@ -290,10 +304,6 @@ pub fn Parser.take(mut p: Parser) {
 @overflow(wrap)
 pub fn Parser.take_special(mut p: Parser, t: Token) {
     p.misfits += 1
-    if t.flags & HAS_COMMENT != 0 {
-        p.breaks += 1
-        p.settle(0)
-    }
     if t.flags & ODD == 0 {
         p.width += (t.hi - t.lo).to_u64()
         return

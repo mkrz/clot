@@ -53,6 +53,8 @@ pub struct Printer {
     spaces: u64 = 0
     /// A comment ended the line, so the next token starts a new one.
     line_ended: bool = false
+    /// A line that the scanner kept is too long at its new place.
+    overflowed: bool = false
 }
 
 @overflow(wrap)
@@ -76,6 +78,7 @@ pub fn Printer.start(mut w: Printer, src_len: u64, check_only: bool) {
     w.breaks = 0
     w.spaces = 0
     w.line_ended = false
+    w.overflowed = false
 }
 
 /// The smallest `gap` value with an empty line in it.
@@ -358,8 +361,13 @@ pub fn Printer.print(mut w: Printer, src: [u8], n: u64, found: Lexed, ops: [u64]
                 let count = (step >> KEEP_TOKENS_SHIFT) & KEEP_MAX
                 let first = found.tokens[w.token]
                 let last = found.tokens[w.token + count - 1]
-                let width = (last.hi - first.lo).to_u64() + ((step >> 4) & 1)
-                if w.column + width <= style.line_width {
+                let width = (last.hi - first.lo).to_u64() + ((step >> KEEP_TAIL_SHIFT) & KEEP_TAIL_MASK)
+                if w.column + width > style.line_width {
+                    if step >> KEEP_STEPS_SHIFT == 0 {
+                        w.overflowed = true
+                        return
+                    }
+                } else {
                     w.put(src, first.lo.to_u64(), last.hi.to_u64(), first.gap, found.plain_blanks, style)
                     w.column += (last.hi - first.lo).to_u64()
                     w.token += count

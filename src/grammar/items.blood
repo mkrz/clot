@@ -232,7 +232,9 @@ pub fn Parser.fields(mut p: Parser) fails { SyntaxError } {
         return
     }
     while !(p.kind() is .RBrace) {
-        p.field()?
+        if !(p.scan(.Declared) is .Line) {
+            p.field()?
+        }
         p.line_field_end()?
     }
     p.close_body()
