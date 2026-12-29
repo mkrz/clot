@@ -133,7 +133,24 @@ pub fn Printer.gap_matches(w: Printer, src: [u8], lo: u64, gap: u8, plain: bool)
     if w.breaks == 0 {
         return w.spaces == 0 || src[w.run_hi] == ' '
     }
-    plain && line_breaks(gap) == w.breaks && src[w.run_hi] == '\n' && (w.breaks == 1 || src[w.run_hi + 1] == '\n')
+    if !plain {
+        return w.same_blanks(src)
+    }
+    line_breaks(gap) == w.breaks && src[w.run_hi] == '\n' && (w.breaks == 1 || src[w.run_hi + 1] == '\n')
+}
+
+/// Compares the decided line breaks and spaces with the source byte by byte: the file has other
+/// blanks somewhere.
+@inline(never)
+@overflow(wrap)
+pub fn Printer.same_blanks(w: Printer, src: [u8]) -> bool {
+    for i in 0..w.breaks + w.spaces {
+        let want: u8 = if i < w.breaks { '\n' } else { ' ' }
+        if src[w.run_hi + i] != want {
+            return false
+        }
+    }
+    true
 }
 
 /// Puts the source bytes `lo..hi` after the decided gap.

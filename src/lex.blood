@@ -2,19 +2,21 @@
 namespace clot
 
 /// Zero bytes a caller appends to the source, so wide loads never leave the buffer.
-pub const PADDING: u64 = 64
+pub const PADDING: u64 = 192
 
-priv const WORD_SLOTS: u64 = 256
-priv const WORD_MIX: u64 = 0x9E37_79B9_7F4A_7C15
+/// Spreads the 68 fixed words over 256 slots without a collision; `build_words` traps if one
+/// appears.
+priv const WORD_MIX: u64 = 0xD6F9_4F12_18D7_709D
 
-/// A reserved or contextual word of up to 8 bytes, as its little-endian load.
+/// A fixed word: its first 8 bytes as a little-endian load, its length and its kind.
 @derive(Copy)
 priv struct WordRow {
     key: u64
+    len: u32
     kind: Kind
 }
 
-priv const WORDS: [(str, Kind); 66] = [
+priv const WORDS: [(str, Kind); 68] = [
     ("priv", Kind.Priv),
     ("fn", Kind.Fn),
     ("struct", Kind.Struct),
@@ -79,15 +81,17 @@ priv const WORDS: [(str, Kind); 66] = [
     ("pub", Kind.Pub),
     ("prop", Kind.Prop),
     ("_", Kind.Wild),
-    ("namespac", Kind.Word),
-    ("shareabl", Kind.Word),
+    ("namespace", Kind.Namespace),
+    ("shareable", Kind.Shareable),
+    ("Substring", Kind.Substring),
+    ("with_timeout", Kind.WithTimeout),
 ]
 
 @overflow(wrap)
 priv fn word_key(text: str) -> u64 {
     let key: u64 = 0
     let i: u64 = 0
-    while i < text.len() {
+    while i < text.len() && i < 8 {
         key |= text.byte(i).to_u64() << (i * 8)
         i += 1
     }
@@ -100,18 +104,45 @@ priv fn word_slot(key: u64) -> u64 {
     (key * WORD_MIX) >> 56
 }
 
-/// The word table: open addressing over 256 slots, built when `clot` is compiled.
 priv const WORD_TABLE: [WordRow; 256] = build_words()
 
 priv fn build_words() -> [WordRow; 256] {
-    let table: [WordRow; 256] = [WordRow { key: 0, kind: .Word }; 256]
+    let table: [WordRow; 256] = [WordRow { key: 0, len: 0, kind: .Word }; 256]
     for (text, kind) in WORDS {
         let key = word_key(text)
         let slot = word_slot(key)
-        while table[slot].key != 0 {
-            slot = (slot + 1) % WORD_SLOTS
-        }
-        table[slot] = WordRow { key, kind }
+        assert table[slot].len == 0
+        table[slot] = WordRow { key, len: text.len().to_u32(), kind }
+    }
+    table
+}
+
+/// What a byte starts, for bytes that aren't blank. `Kind.End` marks the ones that need a closer
+/// look: quotes, digits, operators that can be longer, and bytes that start nothing.
+priv const STARTS: [Kind; 256] = build_starts()
+
+priv fn build_starts() -> [Kind; 256] {
+    let table: [Kind; 256] = [Kind.End; 256]
+    for i in 0..26 {
+        table[97 + i] = .Word
+        table[65 + i] = .Word
+    }
+    let single: [(u8, Kind); 12] = [
+        ('_', Kind.Word),
+        ('(', Kind.LParen),
+        (')', Kind.RParen),
+        ('{', Kind.LBrace),
+        ('}', Kind.RBrace),
+        ('[', Kind.LBracket),
+        (']', Kind.RBracket),
+        (',', Kind.Comma),
+        (';', Kind.Semi),
+        (':', Kind.Colon),
+        ('>', Kind.Gt),
+        ('~', Kind.Tilde),
+    ]
+    for (byte, kind) in single {
+        table[byte.to_u64()] = kind
     }
     table
 }
@@ -154,39 +185,25 @@ priv fn space_run(src: [u8], at: u64) -> u64 {
 @inline(always)
 @overflow(wrap)
 priv fn word_kind(src: [u8], at: u64, len: u64) -> Kind {
-    if len > 8 {
-        return long_word_kind(src, at, len)
-    }
-    let key = std.bytes.load_u64_le(src, at) & (std.u64.MAX >> (64 - len * 8))
-    let slot = word_slot(key)
-    loop {
-        let row = WORD_TABLE[slot]
-        if row.key == key {
-            return row.kind
-        }
-        if row.key == 0 {
-            return .Word
-        }
-        slot = (slot + 1) & 255
+    let used = if len < 8 { len } else { 8 }
+    let key = std.bytes.load_u64_le(src, at) & (std.u64.MAX >> (64 - used * 8))
+    let row = WORD_TABLE[word_slot(key)]
+    if row.key == key && row.len.to_u64() == len {
+        if len > 8 && !same_tail(src, at, len, row.kind) { .Word } else { row.kind }
+    } else {
+        .Word
     }
 }
 
-priv fn long_word_kind(src: [u8], at: u64, len: u64) -> Kind {
-    if len == 9 {
-        let word = src[at..at + 9]
-        if std.bytes.eq(word, b"namespace") {
-            return .Namespace
-        }
-        if std.bytes.eq(word, b"shareable") {
-            return .Shareable
-        }
-        if std.bytes.eq(word, b"Substring") {
-            return .Substring
-        }
-    } else if len == 12 && std.bytes.eq(src[at..at + 12], b"with_timeout") {
-        return .WithTimeout
+/// The part of a long fixed word that its table key doesn't cover.
+@inline(never)
+priv fn same_tail(src: [u8], at: u64, len: u64, kind: Kind) -> bool {
+    let tail = src[at + 8..at + len]
+    match kind {
+        .Namespace | .Shareable => std.bytes.eq(tail, b"e")
+        .Substring => std.bytes.eq(tail, b"g")
+        _ => std.bytes.eq(tail, b"eout")
     }
-    .Word
 }
 
 @inline(always)
@@ -499,7 +516,110 @@ priv fn unknown_byte(src: [u8], at: u64) -> SyntaxError {
     wrong(at, "this character starts no Blood token")
 }
 
+/// Bit sets over the 64 bytes of one block.
+@derive(Copy)
+priv struct Block {
+    /// Bytes that belong to words.
+    word: u64
+    /// First bytes of words, and every byte that is neither blank nor part of a word.
+    starts: u64
+}
+
+@inline(always)
+@overflow(wrap)
+priv fn half_block(src: [u8], at: u64) -> (u64, u64) {
+    let v = std.simd.u8x32.load(src, at)
+    let lower = v | std.simd.u8x32.splat(0x20)
+    let letter = std.simd.u8x32.wrapping_sub(lower, std.simd.u8x32.splat('a')) < std.simd.u8x32.splat(26)
+    let digit = std.simd.u8x32.wrapping_sub(v, std.simd.u8x32.splat('0')) < std.simd.u8x32.splat(10)
+    let word = std.simd.boolx32.bitmask(letter | digit | (v == std.simd.u8x32.splat('_')))
+    let blank = std.simd.boolx32.bitmask(v <= std.simd.u8x32.splat(' '))
+    (word.to_u64(), blank.to_u64())
+}
+
+/// Reads the block at `base`. `in_word` says whether the byte before it belongs to a word.
+@inline(always)
+@overflow(wrap)
+priv fn read_block(src: [u8], base: u64, in_word: bool) -> Block {
+    let (word_lo, blank_lo) = half_block(src, base)
+    let (word_hi, blank_hi) = half_block(src, base + 32)
+    let word = word_lo | word_hi << 32
+    let blank = blank_lo | blank_hi << 32
+    let carried: u64 = if in_word { 1 } else { 0 }
+    Block { word, starts: ~blank & ~(word & (word << 1 | carried)) }
+}
+
+/// The first `"`, `\\`, `$`, line break or non-ASCII byte from `at` on.
+@inline(always)
+@overflow(wrap)
+priv fn text_stop(src: [u8], at: u64) -> u64 {
+    let i = at
+    loop {
+        let v = std.simd.u8x16.load(src, i)
+        let stop = (v == std.simd.u8x16.splat('"')) | (v == std.simd.u8x16.splat('\\'))
+            | (v == std.simd.u8x16.splat('$')) | (v < std.simd.u8x16.splat(' ')) | (v >= std.simd.u8x16.splat(128))
+        let mask = std.simd.boolx16.bitmask(stop)
+        if mask != 0 {
+            return i + mask.trailing_zeros().to_u64()
+        }
+        i += 16
+    }
+}
+
+/// The end of the line that `at` is on.
+@inline(always)
+@overflow(wrap)
+priv fn line_end(src: [u8], at: u64, n: u64) -> u64 {
+    let i = at
+    loop {
+        let v = std.simd.u8x32.load(src, i)
+        let mask = std.simd.boolx32.bitmask((v == std.simd.u8x32.splat('\n')) | (v == std.simd.u8x32.splat(0)))
+        if mask != 0 {
+            i += mask.trailing_zeros().to_u64()
+            if i >= n {
+                return n
+            }
+            if src[i] == '\n' {
+                return i
+            }
+            i += 1
+        } else {
+            i += 32
+        }
+    }
+}
+
+/// The `gap` value of the blanks `src[lo..hi]` when they are more than one space.
+@inline(always)
+@overflow(wrap)
+priv fn wide_gap(src: [u8], lo: u64, hi: u64, mut out: Lexed) -> u8 fails { SyntaxError } {
+    // Almost always one line break and an indent.
+    if src[lo] == '\n' && lo + 1 + space_run(src, lo + 1) >= hi {
+        return GAP_BLANKS + 1
+    }
+    mixed_gap(src, lo, hi, mut out)?
+}
+
+@inline(never)
+@overflow(wrap)
+priv fn mixed_gap(src: [u8], lo: u64, hi: u64, mut out: Lexed) -> u8 fails { SyntaxError } {
+    let gap: u8 = GAP_BLANKS
+    for i in lo..hi {
+        match src[i] {
+            '\n' => gap = if gap < GAP_BLANKS + 3 { gap + 1 } else { gap }
+            ' ' => {}
+            '\t' | '\r' | 11 | 12 => out.plain_blanks = false
+            _ => fail unknown_byte(src, i)
+        }
+    }
+    gap
+}
+
 /// Splits `src[..n]` into tokens and comments. `src` holds `PADDING` zero bytes after `n`.
+///
+/// Works block by block: the bit set of token starts leads from token to token, so blanks and the
+/// inside of words are never looked at one by one. A token that reaches over its first bytes
+/// (text, comments, long operators) moves the position, and the bits before it are cleared.
 @overflow(wrap)
 pub fn lex(src: [u8], n: u64, mut out: Lexed) fails { SyntaxError } {
     out.tokens.clear()
@@ -510,105 +630,127 @@ pub fn lex(src: [u8], n: u64, mut out: Lexed) fails { SyntaxError } {
     if out.tokens.cap() < n / 2 + 16 {
         out.tokens.reserve(n / 2 + 16)
     }
-    let i: u64 = 0
-    let gap: u8 = GAP_NONE
+    // The end of the last token or comment, and what follows it so far.
+    let end: u64 = 0
     let flags: u8 = 0
-    let after_dot = false
     if src[0] == '#' && src[1] == '!' {
-        i = std.bytes.find_byte(src, 0, n, '\n')
-        out.comments.push(Comment { lo: 0, hi: trimmed(src, 0, i).to_u32(), gap: GAP_NONE })
+        end = line_end(src, 0, n)
+        out.comments.push(Comment { lo: 0, hi: trimmed(src, 0, end).to_u32(), gap: GAP_NONE })
         flags = HAS_COMMENT
     }
+    let base = end & ~63
+    let block = read_block(src, base, false)
+    block.starts &= std.u64.MAX << (end & 63)
     loop {
-        let b = src[i]
-        if b <= ' ' {
-            if b == ' ' {
-                i += 1
-                if src[i] != ' ' {
-                    gap = if gap == GAP_NONE { GAP_SPACE } else if gap < GAP_BLANKS { GAP_BLANKS } else { gap }
-                    continue
-                }
-                i += space_run(src, i)
-                gap = if gap < GAP_BLANKS { GAP_BLANKS } else { gap }
-                continue
-            }
-            if b == '\n' {
-                gap = if gap < GAP_BLANKS { GAP_BLANKS + 1 } else if gap < GAP_BLANKS + 3 { gap + 1 } else { gap }
-                i += 1
-                if src[i] == ' ' {
-                    i += space_run(src, i)
-                }
-                continue
-            }
-            if i >= n {
+        if block.starts == 0 {
+            if base + 64 >= n {
                 break
             }
-            if b == '\t' || b == '\r' || b == 11 || b == 12 {
-                out.plain_blanks = false
-                gap = if gap < GAP_BLANKS { GAP_BLANKS } else { gap }
-                i += 1
-                continue
-            }
-            fail unknown_byte(src, i)
+            base += 64
+            block = read_block(src, base, block.word >> 63 != 0)
+            continue
         }
-        let lo = i
-        let kind: Kind = .Word
-        if is_word_byte(b) {
-            if is_digit(b) {
-                i = number_end(src, i, after_dot)
-                kind = .Number
+        let offset = block.starts.trailing_zeros()
+        let lo = base + offset
+        if lo >= n {
+            break
+        }
+        block.starts &= block.starts - 1
+        let len = lo - end
+        let gap = len.to_u8()
+        if len > 1 || (len == 1 && src[end] != ' ') {
+            gap = wide_gap(src, end, lo, mut out)?
+        }
+        let b = src[lo]
+        let kind = STARTS[b.to_u64()]
+        end = lo + 1
+        if kind is .Word {
+            let rest = ~(block.word >> offset)
+            let run = rest.trailing_zeros()
+            if run >= 64 - offset {
+                run = word_run(src, lo)
+            }
+            end = lo + run
+            if run == 1 && (src[end] == '"' || src[end] == '#') && opens_quote(src, lo, end) {
+                end = quoted_end(src, lo, n)?
+                kind = if b == 'r' { .Text } else if b == 'b' { .Bytes } else { .CText }
+                flags |= note_odd(src, lo, end, mut out.odd)
+                resume(src, end, mut base, mut block)
+            } else if run == 1 && b == 'r' && src[end] == '#' && is_word_byte(src[end + 1]) {
+                end += 1 + word_run(src, end + 1)
+                resume(src, end, mut base, mut block)
             } else {
-                let len = word_run(src, i)
-                i += len
-                if opens_quote(src, lo, i) {
-                    i = quoted_end(src, lo, n)?
-                    kind = if b == 'r' { .Text } else if b == 'b' { .Bytes } else { .CText }
-                    flags |= note_odd(src, lo, i, mut out.odd)
-                } else if len == 1 && b == 'r' && src[i] == '#' && is_word_byte(src[i + 1]) {
-                    i += 1 + word_run(src, i + 1)
-                } else {
-                    kind = word_kind(src, lo, len)
-                    if b <= 'Z' {
-                        flags |= UPPER
-                    }
+                kind = word_kind(src, lo, run)
+                if b <= 'Z' {
+                    flags |= UPPER
                 }
             }
-        } else if b == '"' || b == '\'' {
-            i = quoted_end(src, i, n)?
-            kind = if b == '"' { .Text } else { .Char }
-            flags |= note_odd(src, lo, i, mut out.odd)
-        } else if b == '/' && src[i + 1] == '/' {
-            i = std.bytes.find_byte(src, i, n, '\n')
-            out.comments.push(Comment { lo: lo.to_u32(), hi: trimmed(src, lo, i).to_u32(), gap })
-            gap = GAP_NONE
-            flags = HAS_COMMENT
-            continue
-        } else if b == '@' && src[i + 1] == '#' {
-            i += 2 + word_run(src, i + 2)
-            kind = .Pin
-        } else {
-            let (found, len) = mark(src, i)
-            if len == 0 {
-                fail unknown_byte(src, i)
+        } else if kind is .End {
+            if b == '"' && src[end] != '"' {
+                end = text_stop(src, end)
+                if src[end] == '"' {
+                    end += 1
+                } else {
+                    end = text_end(src, lo, n)?
+                    flags |= note_odd(src, lo, end, mut out.odd)
+                }
+                kind = .Text
+            } else if b == '"' || b == '\'' {
+                end = quoted_end(src, lo, n)?
+                kind = if b == '"' { .Text } else { .Char }
+                flags |= note_odd(src, lo, end, mut out.odd)
+            } else if b == '/' && src[end] == '/' {
+                end = line_end(src, lo, n)
+                out.comments.push(Comment { lo: lo.to_u32(), hi: trimmed(src, lo, end).to_u32(), gap })
+                flags = HAS_COMMENT
+                resume(src, end, mut base, mut block)
+                continue
+            } else if is_digit(b) {
+                let after_dot = out.tokens.len() > 0 && out.tokens[out.tokens.len() - 1].kind is .Dot
+                end = number_end(src, lo, after_dot)
+                kind = .Number
+            } else if b == '@' && src[end] == '#' {
+                end += 1 + word_run(src, end + 1)
+                kind = .Pin
+            } else {
+                let (found, size) = mark(src, lo)
+                if size == 0 {
+                    fail unknown_byte(src, lo)
+                }
+                kind = found
+                end = lo + size
             }
-            kind = found
-            i += len
-            if kind is .LParen | .LBracket | .LBrace {
-                out.open.push(out.tokens.len().to_u32())
-            } else if kind is .RParen | .RBracket | .RBrace {
-                close_bracket(kind, lo, mut out)?
+            if end > lo + 1 {
+                resume(src, end, mut base, mut block)
             }
+        } else if kind is .LParen | .LBracket | .LBrace {
+            out.open.push(out.tokens.len().to_u32())
+        } else if kind is .RParen | .RBracket | .RBrace {
+            close_bracket(kind, lo, mut out)?
         }
-        out.tokens.push(Token { lo: lo.to_u32(), hi: i.to_u32(), pair: 0, kind, gap, flags })
-        after_dot = kind is .Dot
-        gap = GAP_NONE
+        out.tokens.push(Token { lo: lo.to_u32(), hi: end.to_u32(), pair: 0, kind, gap, flags })
         flags = 0
     }
     if out.open.len() > 0 {
         let at = out.tokens[out.open[out.open.len() - 1].to_u64()].lo
         fail SyntaxError { at, reason: "this bracket is never closed" }
     }
+    let gap: u8 = if n > end { wide_gap(src, end, n, mut out)? } else { GAP_NONE }
     out.tokens.push(Token { lo: n.to_u32(), hi: n.to_u32(), pair: 0, kind: .End, gap, flags })
+}
+
+/// Moves on to byte `at`: loads its block and keeps only the starts from there on.
+@inline(always)
+@overflow(wrap)
+priv fn resume(src: [u8], at: u64, mut base: u64, mut block: Block) {
+    let next = at & ~63
+    if next != base {
+        block = read_block(src, next, false)
+        base = next
+    }
+    // A word right at `at` starts a token even if a word byte stands before it.
+    let here = block.word & (1 << (at & 63))
+    block.starts = (block.starts | here) & (std.u64.MAX << (at & 63))
 }
 
 /// Pairs the closing bracket at byte `at` with the innermost open one.
