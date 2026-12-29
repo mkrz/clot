@@ -34,7 +34,43 @@ pub struct ChainStart {
 @overflow(wrap)
 pub fn Parser.after_head_name(p: Parser) -> bool {
     p.tokens[p.pos - 1].kind is .Try | .Fail
-        && !(p.pos > 1 && p.tokens[p.pos - 2].kind is .Dot)
+        && !(p.pos > 1 && p.tokens[p.pos - 2].kind is .Dot | .Is)
+}
+
+/// Whether the source's line break before the operator at the cursor has to stay. On one line,
+/// `a < b > (c)` would be a call with type arguments, an operator after a bare `return` its value
+/// and `try - x` an operand. The `<T>` of a name that isn't called needs the line's end behind it.
+@overflow(wrap)
+pub fn Parser.operator_stays(p: Parser) -> bool {
+    p.tokens[p.pos - 1].kind is .Return | .Break
+        || p.kind() is .Minus | .Pipe && p.on_new_line() && p.after_head_name()
+        || p.kind() is .Lt && p.on_new_line() && p.joins_as_type_args()
+        || p.on_new_line() && p.tokens[p.pos - 1].kind is .Gt | .Defer
+}
+
+/// Takes the operator at the cursor, below the line before it if it has to stay there.
+@overflow(wrap)
+pub fn Parser.take_operator(mut p: Parser) {
+    if p.operator_stays() {
+        p.ops.push(OP_SHIFT | INDENT)
+        p.gap = HARD
+        p.take()
+        p.ops.push(OP_SHIFT | DEDENT)
+    } else {
+        p.take_spaced()
+    }
+}
+
+/// Takes a `?` or `..` right behind the value before it, or below type arguments that need the
+/// line's end.
+@inline(always)
+@overflow(wrap)
+pub fn Parser.take_attached(mut p: Parser) {
+    if p.tokens[p.pos - 1].kind is .Gt {
+        p.take_operator()
+    } else {
+        p.take()
+    }
 }
 
 /// Notes that the operator at the cursor may start a line, then takes it.
@@ -48,12 +84,7 @@ pub fn Parser.mark_operator(mut p: Parser, level: u64) {
     let breaks = p.breaks
     let _ = p.slot()
     let op = p.ops.len()
-    // On one line, `a < b > (c)` would be a call with type arguments, an operator after a bare
-    // `return` its value and `try - x` an operand. There the source's line break has to stay.
-    let last = p.tokens[p.pos - 1].kind
-    let stays = last is .Return | .Break
-        || p.kind() is .Minus | .Pipe && p.on_new_line() && p.after_head_name()
-        || p.kind() is .Lt && p.on_new_line() && p.type_args_at_cursor()
+    let stays = p.operator_stays()
     if p.kind() is .Lt {
         p.last_less = p.pos
     }

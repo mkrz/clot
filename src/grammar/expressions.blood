@@ -60,7 +60,7 @@ pub fn Parser.long_expr(
         shape = .Open
     }
     if p.kind() is .Assign | .OpAssign {
-        p.take_spaced()
+        p.take_operator()
         p.gap = SPACE
         p.inherit(within)?
         shape = .Open
@@ -68,7 +68,7 @@ pub fn Parser.long_expr(
         && p.kind_at(1) is .Gt
         && p.kind_at(2) is .Assign
     {
-        p.take_spaced()
+        p.take_operator()
         p.take()
         p.take()
         p.gap = SPACE
@@ -123,7 +123,7 @@ pub fn Parser.coalesced(
     loop {
         let k = p.kind()
         if k is .Is && p.tests_pattern() {
-            p.take_spaced()
+            p.take_operator()
             p.gap = SPACE
             p.pattern(literals)?
             shape = .Open
@@ -270,6 +270,13 @@ pub fn Parser.attached(
                     let _ = p.slot()
                     mark.op = p.ops.len()
                 }
+                if shape is .Open | .Closure
+                    && p.quotes == 0
+                    && !p.tokens[p.pos].touches()
+                {
+                    // In `try a is b .c()` the dot isn't part of the pattern.
+                    p.gap = SPACE
+                }
                 p.take()
                 if p.kind() is .Dollar && p.quotes > 0 {
                     p.splice()?
@@ -343,7 +350,7 @@ pub fn Parser.attached(
                 shape = .Open
             }
             .Question => {
-                p.take()
+                p.take_attached()
                 path = false
             }
             .LBrace => {
@@ -610,7 +617,7 @@ pub fn Parser.coalesced_operand(
     loop {
         let k = p.kind()
         if k is .Is && p.tests_pattern() {
-            p.take_spaced()
+            p.take_operator()
             p.gap = SPACE
             p.pattern(literals)?
             continue
@@ -622,7 +629,7 @@ pub fn Parser.coalesced_operand(
         {
             return shape
         }
-        p.take_spaced()
+        p.take_operator()
         while p.kind() is .Gt | .Assign
             && p.tokens[p.pos].touches()
             && p.tokens[p.pos - 1].kind is .Gt
@@ -640,11 +647,13 @@ pub fn Parser.head_takes_operand(p: Parser) -> bool {
     if next.kind is .Dot {
         return !next.touches() && !starts_line(next)
     }
-    if next.kind is .Question {
-        return p.kind_at(2) is .Number
-    }
     if starts_line(next) && !(p.kind() is .Assert) {
         return false
+    }
+    if next.kind is .Question {
+        return !next.touches()
+            || p.kind() is .Assert
+            || p.kind_at(2) is .Number && !starts_line(p.tokens[p.pos + 2])
     }
     if next.kind is .Is | .As {
         return false
@@ -718,7 +727,11 @@ pub fn Parser.call_args(mut p: Parser) fails { SyntaxError } {
         p.body_width = NO_BODY
         return
     }
-    if is_atom(p.kind()) && p.tokens[p.pos + 1].kind is .RParen {
+    let next = p.tokens[p.pos + 1]
+    if is_atom(p.kind())
+        && next.kind is .RParen
+        && (p.tokens[p.pos].flags | next.flags) & HAS_COMMENT == 0
+    {
         p.take()
         p.take()
         p.body_width = NO_BODY
@@ -821,7 +834,7 @@ pub fn Parser.index(mut p: Parser) fails { SyntaxError } {
         let _ = p.long_expr(.Bound)?
     }
     if p.kind() is .Range | .RangeEq {
-        p.take()
+        p.take_attached()
         if !(p.kind() is .RBracket) {
             let _ = p.long_expr(.Bound)?
         }
@@ -972,7 +985,7 @@ pub fn Parser.for_source(mut p: Parser, literals: bool) fails { SyntaxError } {
     }
     let _ = p.long_expr(if literals { .Bound } else { .HeaderBound })?
     if p.kind() is .Range | .RangeEq {
-        p.take()
+        p.take_attached()
         let _ = p.long_expr(if literals { .Bound } else { .HeaderBound })?
     }
 }

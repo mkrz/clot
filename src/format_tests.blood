@@ -337,6 +337,83 @@ test "a type goes on after a line break" {
         """)?
 }
 
+test "names like simd and fail are compared and combined as before" {
+    assert_stays("""
+        fn f(simd: u64, x: u64) -> bool {
+            let b = simd < 3
+            x > (x) && b
+        }
+
+        fn g(v: simd<u8, 16>) { h<simd<u8, 16>>(v) }
+
+        """)?
+    for sign in ["|", "-"] {
+        assert_stays("""
+            fn f(fail: u64) {
+                let n = try fail
+                    $sign 1
+            }
+
+            """)?
+    }
+}
+
+test "type arguments without a call keep the line's end behind them" {
+    assert_stays("""
+        fn f() {
+            a<u8>
+                & b
+            a<u8>
+                is .Some
+            a<u8>
+                = b
+            a<u8>
+                ?
+        }
+
+        """)?
+}
+
+test "an operator after an arm's block goes on with it" {
+    assert_stays("""
+        fn f() {
+            match a {
+                b => {
+                    c
+                    d
+                }
+                    != e
+            }
+        }
+
+        """)?
+}
+
+test "a comment beside a lone argument opens the brackets" {
+    assert_becomes("fn f() { a( // why\nb) }", """
+        fn f() {
+            a( // why
+                b,
+            )
+        }
+
+        """)?
+}
+
+test "a dot behind a pattern stays apart from it" {
+    assert_stays("fn f() { try a is b .c() }\n")?
+}
+
+test "a name like fail ends at the line's end" {
+    let _ = formatted("fn f() { let a = fail // c\n? }", Style {})?
+    let _ = formatted("fn f() { let a = fail? }", Style {})?
+}
+
+test "numbers around a dot never join" {
+    assert_becomes("fn f() { 3\n.984 }", "fn f() { 3 .984 }\n")?
+    assert_becomes("fn f() { 3.\n984 }", "fn f() { 3. 984 }\n")?
+}
+
 test "a chain never breaks before an upper-case call" {
     let source = "fn f() { s.LongMethodName().LongMethodName().LongMethodName().LongMethodName().LongName() }"
     assert formatted(source, Style {})?.lines().len() == 3

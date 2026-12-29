@@ -765,12 +765,17 @@ pub fn Parser.accept_line(
             tail = 1
         } else {
             // The brace has to open a body, and nothing may be attached to that body.
-            let behind = p.tokens[p.pairs[end].to_u64() + 1]
+            let after_body = p.pairs[end].to_u64() + 1
+            let behind = p.tokens[after_body]
             let opens_body = match start {
                 .Header => !(
                     behind.kind is .AndAnd | .OrOr | .Is | .Pipe | .LBrace
                 )
-                .Arm => (starts_line(behind) || behind.kind is .Comma)
+                .Arm => (
+                    behind.kind is .Comma
+                        || starts_line(behind)
+                            && !continues_line(p.tokens, after_body)
+                )
                     && !names_closure(p.tokens, end + 1)
                 _ => false
             }

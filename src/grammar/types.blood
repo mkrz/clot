@@ -382,8 +382,13 @@ priv fn skip_type_args(
 ) -> u64 {
     let i = at + 1
     loop {
-        // Only `simd<u8, 16>` has a number among its types.
-        if tokens[i].kind is .Number && tokens[at - 1].kind is .Simd {
+        // Only `simd<u8, 16>` has a number among its types, always as the last one. In
+        // `simd < 3` a value named `simd` is compared.
+        if tokens[i].kind is .Number
+            && tokens[at - 1].kind is .Simd
+            && tokens[i - 1].kind is .Comma
+            && tokens[i + 1].kind is .Gt | .Comma
+        {
             i += 1
         } else {
             i = skip_type(tokens, pairs, i, depth)
@@ -409,18 +414,24 @@ priv fn skip_type_args(
 /// Whether the `<` at the cursor opens type arguments rather than comparing.
 @overflow(wrap)
 pub fn Parser.type_args_follow(p: Parser) -> bool {
-    p.kind() is .Lt && !p.on_new_line() && p.type_args_at_cursor()
-}
-
-/// The same for a `<` that may start a line.
-@overflow(wrap)
-pub fn Parser.type_args_at_cursor(p: Parser) -> bool {
-    let end = skip_type_args(p.tokens, p.pairs, p.pos, 0)
-    if end == 0 {
+    if !(p.kind() is .Lt) || p.on_new_line() {
         return false
     }
-    let next = p.tokens[end]
-    next.kind is .LParen | .LBrace | .Dot | .RParen | .RBracket | .RBrace
-        | .Comma | .Semi | .End
-        || starts_line(next)
+    let end = skip_type_args(p.tokens, p.pairs, p.pos, 0)
+    end != 0
+        && (follows_type_args(p.tokens[end].kind) || starts_line(p.tokens[end]))
+}
+
+/// Whether the `<` at the cursor, which starts a line, would open type arguments if it didn't.
+/// What comes after the `>` stands on the same line then.
+@overflow(wrap)
+pub fn Parser.joins_as_type_args(p: Parser) -> bool {
+    let end = skip_type_args(p.tokens, p.pairs, p.pos, 0)
+    end != 0 && follows_type_args(p.tokens[end].kind)
+}
+
+@inline(always)
+priv fn follows_type_args(k: Kind) -> bool {
+    k is .LParen | .LBrace | .Dot | .RParen | .RBracket | .RBrace | .Comma
+        | .Semi | .End
 }

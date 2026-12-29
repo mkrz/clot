@@ -260,10 +260,13 @@ priv fn set_tail(mut ops: Vec<u64>, c: Closed, width: u64, last: u64) {
         | (if tail < TAIL_MAX { tail } else { TAIL_MAX }) << TAIL_SHIFT
 }
 
-/// Whether two tokens would read as another one without the blank that the source has between
-/// them, as `? ?` would, `.. .a` and `3. 14`.
+/// Whether `a` and `b` would read as another token without the blank that the source has between
+/// them, as `? ?` would, `.. .a` and `3 .14`.
 @inline(never)
-priv fn glues(a: Token, b: Token) -> bool {
+priv fn glues(a: Token, b: Token, after: Kind) -> bool {
+    if a.kind is .Number && b.kind is .Dot {
+        return after is .Number
+    }
     match a.kind {
         .Question => b.kind is .Question
         .Range => b.kind is .Dot | .Assign | .EqEq | .FatArrow
@@ -282,7 +285,10 @@ pub fn Parser.count_gap(mut p: Parser) {
     let t = p.tokens[p.pos]
     if t.gap.to_u64() != (p.gap >> 4) & 1 {
         p.misfits += 1
-        if p.gap == TIGHT && p.pos > 0 && glues(p.tokens[p.pos - 1], t) {
+        if p.gap == TIGHT
+            && p.pos > 0
+            && glues(p.tokens[p.pos - 1], t, p.kind_at(1))
+        {
             p.gap = SPACE
         }
     }
