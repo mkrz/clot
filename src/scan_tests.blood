@@ -114,15 +114,22 @@ priv fn draw(mut seed: u64, below: u64) -> u64 {
     (seed >> 33) % below
 }
 
-/// Writes a random line that the table accepts, or `""` when the walk got stuck.
-priv fn random_line(mut seed: u64, start: LineStart, kinds: [Kind]) -> str {
+/// Writes a random line that the table accepts, or `""` when the walk got stuck. The tables come in
+/// as views: a debug build copies a constant each time an index reads from it.
+priv fn random_line(
+    mut seed: u64,
+    start: LineStart,
+    kinds: [Kind],
+    steps: [u32],
+    resumes: [u32],
+) -> str {
     let line: str = ""
     let at = start_state(start)
     let stack: Vec<u32> = []
     for count in 0..14 {
         let choices: Vec<Kind> = []
         for k in kinds {
-            let step = STEPS[at * KIND_COUNT + k.index()]
+            let step = steps[at * KIND_COUNT + k.index()]
             let closes_soon = count > 6 && stack.len() > 0
             if step != 0
                 && (!closes_soon || step & POP != 0 || draw(mut seed, 4) == 0)
@@ -134,7 +141,7 @@ priv fn random_line(mut seed: u64, start: LineStart, kinds: [Kind]) -> str {
             return ""
         }
         let kind = choices[draw(mut seed, choices.len())]
-        let step = STEPS[at * KIND_COUNT + kind.index()]
+        let step = steps[at * KIND_COUNT + kind.index()]
         if step & STOP != 0 {
             break
         }
@@ -144,9 +151,9 @@ priv fn random_line(mut seed: u64, start: LineStart, kinds: [Kind]) -> str {
         line.push(sample(kind))
         if step & PUSH != 0 {
             stack.push(if kind is .Lt {
-                RESUMES[at] >> 16
+                resumes[at] >> 16
             } else {
-                RESUMES[at] & 0xFFFF
+                resumes[at] & 0xFFFF
             })
         }
         at = if step & POP != 0 {
@@ -209,7 +216,7 @@ test "the parser agrees with every line the scanner knows" {
         LineStart.Declared,
     ] {
         for _ in 0..2000 {
-            let line = random_line(mut seed, start, kinds)
+            let line = random_line(mut seed, start, kinds, STEPS, RESUMES)
             if line == "" {
                 continue
             }
