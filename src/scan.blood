@@ -130,9 +130,8 @@ priv const NAMES: [Kind; 17] = [
 ]
 
 /// Words that can also follow a `.`.
-priv const MEMBERS: [Kind; 16] = [
+priv const MEMBERS: [Kind; 15] = [
     Kind.Test,
-    Kind.Move,
     Kind.Match,
     Kind.For,
     Kind.Loop,
@@ -671,7 +670,17 @@ pub fn Parser.scan(mut p: Parser, start: LineStart) -> LineEnd {
     if depth != 0 || i == first || seen & (LESS | MORE) == LESS | MORE {
         return .Unknown
     }
+    if seen & LESS != 0 && line_joins(p.tokens, p.pairs, i) {
+        return .Unknown
+    }
     p.accept_line(first, i, at, start, step & STOP != 0)
+}
+
+/// Whether the line at `at` could be the rest of type arguments that a `<` before it opens.
+@inline(never)
+priv fn line_joins(tokens: [Token], pairs: [u32], at: u64) -> bool {
+    let end = skip_type(tokens, pairs, at, 0)
+    end != 0 && tokens[end].kind is .Gt | .Comma
 }
 
 /// Whether a line may end in this state.

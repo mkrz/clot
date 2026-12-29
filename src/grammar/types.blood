@@ -408,9 +408,12 @@ priv fn skip_type_args(
 /// Whether the `<` at the cursor opens type arguments rather than comparing.
 @overflow(wrap)
 pub fn Parser.type_args_follow(p: Parser) -> bool {
-    if !(p.kind() is .Lt) || p.on_new_line() {
-        return false
-    }
+    p.kind() is .Lt && !p.on_new_line() && p.type_args_at_cursor()
+}
+
+/// The same for a `<` that may start a line.
+@overflow(wrap)
+pub fn Parser.type_args_at_cursor(p: Parser) -> bool {
     let end = skip_type_args(p.tokens, p.pairs, p.pos, 0)
     if end == 0 {
         return false

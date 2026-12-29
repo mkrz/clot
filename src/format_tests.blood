@@ -15,7 +15,10 @@ priv fn format_text(source: str, style: Style) -> str fails { SyntaxError } {
 
 priv fn formatted(source: str, style: Style) -> str fails { SyntaxError } {
     let result = format_text(source, style)?
-    assert format_text(result, style)? == result
+    let again = std.bytes.Bytes.new()
+    again.push_str(result)
+    let second = Formatter.new()
+    assert !second.format(mut again, style, true)?
     let slow = Formatter.new()
     slow.without_scanner()
     let bytes = std.bytes.Bytes.new()
@@ -199,6 +202,10 @@ test "a trailing comma or semicolon that means something stays" {
                 Row { a: 1, .. } => continue,
                 (b, _) => ()
             }
+            let a = assert;
+            g(a)
+            let b = scope;
+            (a, b)
         }
 
         """)?
@@ -225,6 +232,62 @@ test "type arguments and comparisons keep their own spacing" {
 
         """,
     )?
+}
+
+test "separators stay where the next line would join in" {
+    assert_stays("""
+        fn f(assert: bool, a: u64) -> bool {
+            let b = match a {
+                1 => assert,
+                _ => false
+            }
+            let c = a < b;
+            d > (e)
+        }
+        fn g() -> P {
+            P {
+                x: a is 0,
+                ..p
+            }
+        }
+
+        """)?
+}
+
+test "tokens that would merge keep their space" {
+    assert_stays("""
+        fn f() {
+            let a = b? ?.None
+            let c = P { x: 1, .. .new() }
+            return
+                + 1
+        }
+
+        """)?
+}
+
+test "carriage returns inside a string stay and lone ones are refused" {
+    let raw = "const A: str = r\"a\r\nb\"\r\n"
+    assert formatted(raw, Style {})? == "const A: str = r\"a\r\nb\"\n"
+    assert refusal("fn a() {}\rfn b() {}").contains("no line feed")
+}
+
+test "a byte order mark stays" {
+    let mark = "\u{feff}"
+    assert formatted("${mark}fn  a() {}", Style {})? == "${mark}fn a() {}\n"
+}
+
+test "a comparison that would read as type arguments keeps its line break" {
+    assert_stays("""
+        fn f() {
+            g(
+                a
+                    < b,
+                c > (d),
+            )
+        }
+
+        """)?
 }
 
 test "strings and comments are never touched" {
@@ -304,6 +367,8 @@ test "broken code is refused with its place" {
     assert refusal("let a = 1").starts_with("0: no item starts like this")
     assert refusal("fn f() { # }").contains("starts no Blood token")
     assert refusal("fn f() { é }").contains("non-ASCII")
+    assert refusal("const X: bool = a < $$") != "none"
+    assert refusal("fn f() {\n    a.move()\n}\n").contains("a name after `.`")
     assert refusal("fn f() { match x { 1 .. => 2 } }").contains("no range patterns")
 }
 

@@ -808,13 +808,18 @@ pub fn lex(src: [u8], n: u64, mut out: Lexed) fails { SyntaxError } {
         out.open = Vec.filled(MAX_BRACKETS + 2, 0)
     }
     // The end of the last token or comment, and what follows it so far.
-    let end: u64 = 0
+    let end: u64 = if src[0] == 0xEF && src[1] == 0xBB && src[2] == 0xBF {
+        3
+    } else {
+        0
+    }
     let flags: u8 = 0
-    if src[0] == '#' && src[1] == '!' {
-        end = line_end(src, 0, n)
+    out.start = end
+    if src[end] == '#' && src[end + 1] == '!' {
+        end = line_end(src, end, n)
         out.comments.push(Comment {
-            lo: 0
-            hi: trimmed(src, 0, end).to_u32()
+            lo: out.start.to_u32()
+            hi: trimmed(src, out.start, end).to_u32()
             gap: GAP_NONE
         })
         flags = HAS_COMMENT
@@ -935,6 +940,10 @@ pub fn lex(src: [u8], n: u64, mut out: Lexed) fails { SyntaxError } {
         gap
         flags
     })
+    // Two more, so looking a little ahead never leaves the list.
+    let last = tokens[tokens.len() - 1]
+    tokens.push(last)
+    tokens.push(last)
     out.tokens = move tokens
 }
 

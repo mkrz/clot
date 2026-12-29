@@ -166,6 +166,10 @@ pub struct Parser {
     /// Token that starts the current statement: an `if` there always opens its branches.
     statement: u64 = 0
     quotes: u64 = 0
+    /// The last `<` that compares, 0 if there was none.
+    last_less: u64 = 0
+    /// Braces with a pattern's fields around the cursor.
+    patterns: u64 = 0
     /// Whether the parser stands directly in an `if` condition, by expression depth.
     condition: u64 = 0
     /// The operator chain of an `if`, `while` or `match` header that the body's `{` still closes.
@@ -197,6 +201,8 @@ pub fn Parser.start(mut p: Parser) {
     p.depth = 0
     p.statement = std.u64.MAX
     p.quotes = 0
+    p.patterns = 0
+    p.last_less = 0
     p.condition = 0
     p.header = .None
     p.line_head = .None
@@ -254,16 +260,34 @@ priv fn set_tail(mut ops: Vec<u64>, c: Closed, width: u64, last: u64) {
         | (if tail < TAIL_MAX { tail } else { TAIL_MAX }) << TAIL_SHIFT
 }
 
+/// Whether two tokens would read as another one without the blank that the source has between
+/// them, as `? ?` would and `.. .a`.
+@inline(never)
+priv fn glues(a: Token, b: Token) -> bool {
+    match a.kind {
+        .Question => b.kind is .Question
+        .Range => b.kind is .Dot | .Assign | .EqEq | .FatArrow
+        .Dot => b.kind is .Dot | .Range | .RangeEq
+        .Pipe | .Amp | .Lt | .Slash => b.kind == a.kind || b.kind is .Assign
+        .Minus => b.kind is .Gt
+        .Word | .Number => b.kind is .Text | .Char | .Number || b.kind.is_name()
+        _ => false
+    }
+}
+
 /// Counts what the pending gap costs and settles groups if it can break the line.
 @inline(always)
 @overflow(wrap)
 pub fn Parser.count_gap(mut p: Parser) {
+    let t = p.tokens[p.pos]
+    if t.gap.to_u64() != (p.gap >> 4) & 1 {
+        p.misfits += 1
+        if p.gap == TIGHT && p.pos > 0 && glues(p.tokens[p.pos - 1], t) {
+            p.gap = SPACE
+        }
+    }
     let gap = p.gap
     let space = (gap >> 4) & 1
-    let t = p.tokens[p.pos]
-    if t.gap.to_u64() != space {
-        p.misfits += 1
-    }
     if gap >= SOFT || t.flags & HAS_COMMENT != 0 {
         p.settle(0)
         if gap >= HARD || t.flags & HAS_COMMENT != 0 {

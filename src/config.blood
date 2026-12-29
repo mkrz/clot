@@ -69,13 +69,24 @@ priv fn ConfigReader.read(mut r: ConfigReader) -> Config fails { ConfigError } {
     r.expect(.LBrace, "`{` after `Clot`")?
     while !(r.tokens[r.at].kind is .RBrace) {
         r.setting(mut config)?
-        if r.tokens[r.at].kind is .Comma {
-            r.at += 1
-        }
+        r.separator(.RBrace)?
     }
     r.at += 1
     r.expect(.End, "the end of the file after `Clot { .. }`")?
     config
+}
+
+/// A comma, a new line or the closing bracket.
+priv fn ConfigReader.separator(
+    mut r: ConfigReader,
+    close: Kind,
+) fails { ConfigError } {
+    let t = r.tokens[r.at]
+    if t.kind is .Comma {
+        r.at += 1
+    } else if t.kind != close && !starts_line(t) {
+        fail r.wrong("expected a comma or a new line")
+    }
 }
 
 priv fn ConfigReader.setting(
@@ -104,13 +115,17 @@ priv fn ConfigReader.setting(
             r.expect(.LBracket, "a list like `[\"vendor/**\"]`")?
             while !(r.tokens[r.at].kind is .RBracket) {
                 let text = r.word()
-                r.expect(.Text, "a pattern in quotes")?
+                if !text.starts_with("\"")
+                    || text.contains("\\")
+                    || text.contains("$$")
+                {
+                    fail r.wrong("expected a pattern in plain quotes")
+                }
+                r.at += 1
                 config.ignore.push(walk.Glob.parse(
                     text[1..text.len() - 1].clone(),
                 ))
-                if r.tokens[r.at].kind is .Comma {
-                    r.at += 1
-                }
+                r.separator(.RBracket)?
             }
             r.at += 1
         }

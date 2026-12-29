@@ -58,13 +58,19 @@ pub struct Printer {
 }
 
 @overflow(wrap)
-pub fn Printer.start(mut w: Printer, src_len: u64, check_only: bool) {
+pub fn Printer.start(
+    mut w: Printer,
+    src_len: u64,
+    start: u64,
+    check_only: bool,
+) {
     w.out.clear()
     if !check_only && w.out.cap() < src_len + src_len / 4 + 64 {
         w.out.reserve(src_len + src_len / 4 + 64)
     }
     w.run_lo = 0
-    w.run_hi = 0
+    // A byte order mark in front of the code stays.
+    w.run_hi = start
     w.changed = false
     w.check_only = check_only
     w.column = 0
@@ -98,7 +104,7 @@ pub fn Printer.write_gap(mut w: Printer, src: [u8], style: Style) {
     w.flush(src)
     let n = w.breaks
     while n > 0 {
-        w.out.push_byte('\n')
+        w.push_line_end(style)
         n -= 1
     }
     let left = w.spaces
@@ -135,33 +141,61 @@ pub fn Printer.gap_matches(
     lo: u64,
     gap: u8,
     plain: bool,
+    style: Style,
 ) -> bool {
-    if lo - w.run_hi != w.breaks + w.spaces {
-        return false
-    }
     if w.breaks == 0 {
-        return w.spaces == 0 || src[w.run_hi] == ' '
+        return lo - w.run_hi == w.spaces
+            && (w.spaces == 0 || src[w.run_hi] == ' ')
     }
-    if !plain {
-        return w.same_blanks(src)
+    if !plain || style.crlf || style.use_tabs {
+        return w.same_blanks(src[w.run_hi..lo], style)
     }
-    line_breaks(gap) == w.breaks
+    lo - w.run_hi == w.breaks + w.spaces
+        && line_breaks(gap) == w.breaks
         && src[w.run_hi] == '\n'
         && (w.breaks == 1 || src[w.run_hi + 1] == '\n')
 }
 
-/// Compares the decided line breaks and spaces with the source byte by byte: the file has other
-/// blanks somewhere.
+/// Compares the decided line breaks and spaces with `blanks` byte by byte: the file has other
+/// blanks somewhere, or should have other line ends.
 @inline(never)
 @overflow(wrap)
-pub fn Printer.same_blanks(w: Printer, src: [u8]) -> bool {
-    for i in 0..w.breaks + w.spaces {
-        let want: u8 = if i < w.breaks { '\n' } else { ' ' }
-        if src[w.run_hi + i] != want {
+pub fn Printer.same_blanks(w: Printer, blanks: [u8], style: Style) -> bool {
+    let at: u64 = 0
+    for i in 0..w.breaks {
+        if style.crlf {
+            if at >= blanks.len() || blanks[at] != '\r' {
+                return false
+            }
+            at += 1
+        }
+        if at >= blanks.len() || blanks[at] != '\n' {
+            return false
+        }
+        at += 1
+    }
+    let (blank, count): (u8, u64) = if style.use_tabs {
+        ('\t', w.spaces / style.indent_width)
+    } else {
+        (' ', w.spaces)
+    }
+    if blanks.len() - at != count {
+        return false
+    }
+    for b in blanks[at..] {
+        if b != blank {
             return false
         }
     }
     true
+}
+
+@inline(always)
+pub fn Printer.push_line_end(mut w: Printer, style: Style) {
+    if style.crlf {
+        w.out.push_byte('\r')
+    }
+    w.out.push_byte('\n')
 }
 
 /// Puts the source bytes `lo..hi` after the decided gap.
@@ -175,7 +209,7 @@ pub fn Printer.put(
     plain: bool,
     style: Style,
 ) {
-    if !w.gap_matches(src, lo, gap, plain) {
+    if !w.gap_matches(src, lo, gap, plain, style) {
         w.write_gap(src, style)
         w.run_lo = lo
     }
@@ -494,9 +528,17 @@ pub fn Printer.finish(
     }
     w.breaks = 0
     w.spaces = 0
-    let empty = w.run_hi == 0 && w.out.len() == 0
+    let empty = w.run_hi == found.start && w.out.len() == 0
     let ends: u64 = if style.final_newline && !empty { 1 } else { 0 }
-    if n == w.run_hi + ends && (ends == 0 || src[w.run_hi] == '\n') {
+    let left = src[w.run_hi..n]
+    let matches = if ends == 0 {
+        left.len() == 0
+    } else if style.crlf {
+        std.bytes.eq(left, b"\r\n")
+    } else {
+        std.bytes.eq(left, b"\n")
+    }
+    if matches {
         w.run_hi = n
         if w.changed && !w.check_only {
             w.flush(src)
@@ -507,7 +549,7 @@ pub fn Printer.finish(
     if !w.check_only {
         w.flush(src)
         if ends == 1 {
-            w.out.push_byte('\n')
+            w.push_line_end(style)
         }
     }
 }

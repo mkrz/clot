@@ -173,12 +173,44 @@ pub fn Parser.field_end(mut p: Parser) fails { SyntaxError } {
     p.gap = SOFT_ITEM
 }
 
+/// Whether the last comparison and the line at `at` would read as type arguments together:
+/// `a < b` and then `c > (d)`.
+@overflow(wrap)
+pub fn Parser.joins_type_args(p: Parser, at: u64) -> bool {
+    if skip_type(p.tokens, p.pairs, p.last_less + 1, 0) != p.pos {
+        return false
+    }
+    line_joins(p.tokens, p.pairs, at)
+}
+
+/// Whether the number before the cursor is a pattern: `a is 1` or `{ a: 1` in one. A `..` after it
+/// would read as a range, even on the next line.
+@overflow(wrap)
+pub fn Parser.ends_number_pattern(p: Parser) -> bool {
+    let i = p.pos - 2
+    if p.tokens[i].kind is .Minus {
+        i -= 1
+    }
+    p.patterns > 0 || p.tokens[i].kind is .Is | .Pipe
+}
+
 /// Whether the token at `at` would continue the line before it if only a line break stood between.
 @overflow(wrap)
 pub fn Parser.goes_on(p: Parser, at: u64) -> bool {
     let next = p.tokens[at].kind
+    let last = p.tokens[p.pos - 1].kind
+    if last is .Assert {
+        // As a name it needs the separator: `assert` takes its operand even from the next line.
+        return true
+    }
+    if next is .Range {
+        return last is .Number | .Char && p.ends_number_pattern()
+    }
+    if p.last_less > 0 && p.joins_type_args(at) {
+        return true
+    }
     if next is .LParen {
-        return p.tokens[p.pos - 1].kind is .Continue
+        return last is .Continue | .Scope | .WithTimeout
     }
     if next is .Dot {
         let after = p.tokens[at + 1]
@@ -205,6 +237,7 @@ pub fn Parser.pattern_fields(mut p: Parser) fails { SyntaxError } {
     let g = p.open()
     p.ops.push(OP_SHIFT | INDENT)
     p.gap = SOFT_SPACE
+    p.patterns += 1
     while !(p.kind() is .RBrace) {
         if p.kind() is .Range {
             p.take()
@@ -215,17 +248,9 @@ pub fn Parser.pattern_fields(mut p: Parser) fails { SyntaxError } {
                 p.pattern(true)?
             }
         }
-        if p.kind() is .Comma
-            && p.kind_at(1) is .Range
-            && p.tokens[p.pos - 1].kind is .Number | .Char
-        {
-            // Without the comma, the number and `..` would read as a range.
-            p.comma(ALWAYS)
-            p.gap = SOFT_ITEM
-        } else {
-            p.field_end()?
-        }
+        p.field_end()?
     }
+    p.patterns -= 1
     p.ops.push(OP_SHIFT | DEDENT)
     p.gap_before_close(SOFT_SPACE)
     p.take()

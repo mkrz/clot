@@ -176,6 +176,8 @@ pub struct Lexed {
     pub pairs: Vec<u32> = []
     /// Brackets still open while the lexer runs.
     pub open: Vec<u32> = []
+    /// Where the code starts: after a byte order mark, if there is one.
+    pub start: u64 = 0
     /// Whether spaces and line breaks are the only blanks between tokens.
     pub plain_blanks: bool = true
 }

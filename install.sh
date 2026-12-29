@@ -7,6 +7,10 @@ set -eu
 
 repo=mkrz/clot
 dir=${CLOT_DIR:-"$HOME/.local/bin"}
+case $dir in
+    /*) ;;
+    *) dir=$PWD/$dir ;;
+esac
 
 die() {
     echo "clot: $1" >&2

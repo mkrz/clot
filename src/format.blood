@@ -7,10 +7,6 @@ pub struct Formatter {
     priv parser: Parser = Parser {}
     priv printer: Printer = Printer {}
     priv scans: bool = true
-    /// The source with `\n` line ends and the result with the wanted ones, where they differ.
-    priv unified: std.bytes.Bytes = std.bytes.Bytes.new()
-    priv converted: std.bytes.Bytes = std.bytes.Bytes.new()
-    priv has_converted: bool = false
 }
 
 pub fn Formatter.new() -> Formatter { Formatter {} }
@@ -34,62 +30,29 @@ pub fn Formatter.format(
     }
     source.resize(n + PADDING, 0)
     defer source.truncate(n)
-    f.has_converted = false
-    let returns = std.bytes.find_byte(source.view_of(), 0, n, '\r') < n
-    if !returns && !style.crlf {
-        return f.run(source.view_of(), n, style, check_only)?
+    if lone_return(source.view_of(), n) is .Some(at) {
+        fail SyntaxError {
+            at: at.to_u32()
+            reason: "this carriage return has no line feed after it"
+        }
     }
-    f.convert(source.view_of()[..n], style)?
+    f.run(source.view_of(), n, style, check_only)?
 }
 
-/// Formats a file whose line ends aren't all plain `\n`, or shouldn't be.
-priv fn Formatter.convert(
-    mut f: Formatter,
-    source: [u8],
-    style: Style,
-) -> bool fails { SyntaxError } {
-    let unified = std.mem.take(mut f.unified)
-    unified.clear()
-    let i: u64 = 0
-    while i < source.len() {
-        if source[i] == '\r' {
-            unified.push_byte('\n')
-            i += if i + 1 < source.len() && source[i + 1] == '\n' {
-                2
-            } else {
-                1
-            }
-        } else {
-            let end = std.bytes.find_byte(source, i, source.len(), '\r')
-            unified.push_bytes(source[i..end])
-            i = end
-        }
-    }
-    let n = unified.len()
-    unified.resize(n + PADDING, 0)
-    let changed = f.run(unified.view_of(), n, style, false)?
-    f.converted.clear()
-    let result = if changed {
-        f.printer.out.view_of()
-    } else {
-        unified.view_of()[..n]
-    }
+/// The first `\r` without a `\n` after it. Blood ends a line there, most editors don't.
+@overflow(wrap)
+priv fn lone_return(source: [u8], n: u64) -> Option<u64> {
     let at: u64 = 0
-    while at < result.len() {
-        let end = std.bytes.find_byte(result, at, result.len(), '\n')
-        f.converted.push_bytes(result[at..end])
-        if end < result.len() {
-            f.converted.push_bytes(if style.crlf {
-                b"\r\n"[..]
-            } else {
-                b"\n"[..]
-            })
+    loop {
+        at = std.bytes.find_byte(source, at, n, '\r')
+        if at == n {
+            return .None
         }
-        at = end + 1
+        if source[at + 1] != '\n' {
+            return .Some(at)
+        }
+        at += 1
     }
-    f.has_converted = true
-    f.unified = move unified
-    !std.bytes.eq(f.converted.view_of(), source)
 }
 
 /// The largest file, in bytes: offsets are 32 bits wide.
@@ -106,11 +69,11 @@ pub fn Formatter.run(
 ) -> bool fails { SyntaxError } {
     lex(src, n, mut f.found)?
     f.parse(style, f.scans)?
-    f.printer.start(n, check_only)
+    f.printer.start(n, f.found.start, check_only)
     f.printer.print(src, n, f.found, f.parser.ops, style)
     if f.printer.overflowed {
         f.parse(style, false)?
-        f.printer.start(n, check_only)
+        f.printer.start(n, f.found.start, check_only)
         f.printer.print(src, n, f.found, f.parser.ops, style)
     }
     f.printer.changed
@@ -140,11 +103,7 @@ priv fn Formatter.parse(
 
 /// The formatted text after `Formatter.format` returned `true`.
 pub fn Formatter.result(f: Formatter) -> [u8] from { f } {
-    if f.has_converted {
-        f.converted.view_of()
-    } else {
-        f.printer.out.view_of()
-    }
+    f.printer.out.view_of()
 }
 
 /// Like `Formatter.run` for a check, but returns the nanoseconds spent to lex, parse and print.
@@ -158,7 +117,7 @@ pub fn Formatter.timed(
     let lexed = std.perf.now_ns()
     f.parse(Style {}, f.scans)?
     let laid_out = std.perf.now_ns()
-    f.printer.start(n, true)
+    f.printer.start(n, f.found.start, true)
     f.printer.print(src, n, f.found, f.parser.ops, Style {})
     [lexed - start, laid_out - lexed, std.perf.now_ns() - laid_out]
 }
