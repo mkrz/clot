@@ -1,4 +1,5 @@
-/// Checks over a list of files that the line scanner never changes a result: `agree LIST`.
+/// Checks over a list of files that the line scanner never changes a result:
+/// `agree LIST [LINE_WIDTH]`.
 ///
 /// Each file is formatted with and without the scanner, once as it is and once more from the
 /// result. All results must be equal, and the second round must change nothing.
@@ -6,7 +7,12 @@ namespace clot.bench.agree
 
 pub fn main() -> u8 fails { std.sys.IoError } {
     provide { std.sys.Host } {
-        let list = std.sys.Fs.read_text(std.os.args()[0]) ?? ""
+        let args = std.os.args()
+        let list = std.sys.Fs.read_text(args[0]) ?? ""
+        let style = clot.Style {}
+        if args.len() > 1 {
+            style.line_width = std.num.parse_u64(args[1]) ?? style.line_width
+        }
         let fast = clot.Formatter.new()
         let slow = clot.Formatter.new()
         slow.without_scanner()
@@ -16,14 +22,14 @@ pub fn main() -> u8 fails { std.sys.IoError } {
             let source = std.bytes.Bytes.new()
             std.sys.Fs.read_into(path, mut source)?
             files += 1
-            let first = both(mut fast, mut slow, source) catch {
+            let first = both(mut fast, mut slow, source, style) catch {
                 Disagree { why } => {
                     std.sys.Stdio.eprintln("$path: $why")
                     wrong += 1
                     continue
                 }
             }
-            let second = both(mut fast, mut slow, first) catch {
+            let second = both(mut fast, mut slow, first, style) catch {
                 Disagree { why } => {
                     std.sys.Stdio.eprintln("$path, formatted: $why")
                     wrong += 1
@@ -53,9 +59,10 @@ fn both(
     mut fast: clot.Formatter,
     mut slow: clot.Formatter,
     source: std.bytes.Bytes,
+    style: clot.Style,
 ) -> std.bytes.Bytes fails { Disagree } {
-    let a = once(mut fast, source)?
-    let b = once(mut slow, source)?
+    let a = once(mut fast, source, style)?
+    let b = once(mut slow, source, style)?
     if !std.bytes.eq(a, b) {
         let at: u64 = 0
         while at < a.len() && at < b.len() && a.byte(at) == b.byte(at) {
@@ -78,9 +85,10 @@ fn both(
 fn once(
     mut f: clot.Formatter,
     source: std.bytes.Bytes,
+    style: clot.Style,
 ) -> std.bytes.Bytes fails { Disagree } {
     let copy = source.clone()
-    let changed = f.format(mut copy, clot.Style {}, false) catch {
+    let changed = f.format(mut copy, style, false) catch {
         clot.SyntaxError { at, reason } => fail Disagree { why: "$at: $reason" }
     }
     if changed {

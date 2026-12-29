@@ -270,6 +270,73 @@ test "names like try, fail and assert stay names" {
         """)?
 }
 
+test "a brace below a name like try stays there" {
+    assert_stays("""
+        fn f(try: bool) {
+            if try
+            {
+                a()
+            }
+        }
+
+        """)?
+}
+
+test "a comparison before other lines keeps no needless separator" {
+    assert_becomes("fn f() { let x = a < b; 3 > (e) }", """
+        fn f() {
+            let x = a < b
+            3 > (e)
+        }
+
+        """)?
+    assert_becomes("fn f() { S { x: a < b, y, z // hi\n} }", """
+        fn f() {
+            S {
+                x: a < b
+                y
+                z // hi
+            }
+        }
+
+        """)?
+    let narrow = Style { line_width: 20 }
+    let _ = formatted("fn f() { let x = try && a > 1 }", narrow)?
+    let _ = formatted("fn f() { let x = state.fail || a > 1 }", narrow)?
+}
+
+test "a header at the line's end leaves room for what stands around it" {
+    let narrow = Style { line_width: 40 }
+    // The pattern stays closed: the condition after it can break.
+    assert formatted("""
+        fn f() {
+            match a {
+                .Some(.TypeParam) => if target != spelled {
+                    b()
+                }
+            }
+        }
+
+        """, narrow)?.contains(".Some(.TypeParam) => if target\n")
+    // The empty body's `}` counts too.
+    assert formatted("""
+        fn f() {
+            while aaaaaaaaaaaaaaaaaaa(b) != cccc {
+            }
+        }
+
+        """, narrow)?.contains("(b)\n        != cccc\n    {}\n")
+}
+
+test "a type goes on after a line break" {
+    assert_becomes("struct S {\n    a: std.bytes\n        .Bytes\n}\n", """
+        struct S {
+            a: std.bytes.Bytes
+        }
+
+        """)?
+}
+
 test "a chain never breaks before an upper-case call" {
     let source = "fn f() { s.LongMethodName().LongMethodName().LongMethodName().LongMethodName().LongName() }"
     assert formatted(source, Style {})?.lines().len() == 3
@@ -297,6 +364,7 @@ test "carriage returns inside a string stay and lone ones are refused" {
     assert formatted(raw, Style {})? == "const A: str = r\"a\r\nb\"\n"
     assert_stays("const A: str = \"a\rb\"\n")?
     assert refusal("fn a() {}\rfn b() {}").contains("no line feed")
+    assert refusal("#!/bin/blood\rfn b( {\n").contains("no line feed")
     assert refusal("// a\rfn b() {}").contains("no line feed")
 }
 

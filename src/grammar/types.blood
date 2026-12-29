@@ -382,7 +382,8 @@ priv fn skip_type_args(
 ) -> u64 {
     let i = at + 1
     loop {
-        if tokens[i].kind is .Number && i > at + 1 {
+        // Only `simd<u8, 16>` has a number among its types.
+        if tokens[i].kind is .Number && tokens[at - 1].kind is .Simd {
             i += 1
         } else {
             i = skip_type(tokens, pairs, i, depth)

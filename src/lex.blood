@@ -818,6 +818,7 @@ pub fn lex(src: [u8], n: u64, mut out: Lexed) fails { SyntaxError } {
     out.start = end
     if src[end] == '#' && src[end + 1] == '!' {
         end = line_end(src, end, n)
+        check_comment(src, out.start, end)?
         out.comments.push(Comment {
             lo: out.start.to_u32()
             hi: trimmed(src, out.start, end).to_u32()

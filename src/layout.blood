@@ -261,13 +261,13 @@ priv fn set_tail(mut ops: Vec<u64>, c: Closed, width: u64, last: u64) {
 }
 
 /// Whether two tokens would read as another one without the blank that the source has between
-/// them, as `? ?` would and `.. .a`.
+/// them, as `? ?` would, `.. .a` and `3. 14`.
 @inline(never)
 priv fn glues(a: Token, b: Token) -> bool {
     match a.kind {
         .Question => b.kind is .Question
         .Range => b.kind is .Dot | .Assign | .EqEq | .FatArrow
-        .Dot => b.kind is .Dot | .Range | .RangeEq
+        .Dot => b.kind is .Dot | .Range | .RangeEq | .Number
         .Pipe | .Amp | .Lt | .Slash => b.kind == a.kind || b.kind is .Assign
         .Minus => b.kind is .Gt
         .Word | .Number => b.kind is .Text | .Char | .Number || b.kind.is_name()

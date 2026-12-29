@@ -17,13 +17,18 @@ pub fn Parser.open_brace(mut p: Parser) fails { SyntaxError } {
     if !(p.kind() is .LBrace) {
         fail p.expected("`{`")
     }
+    // `if try {` would read the braces as the operand of `try`.
+    let stays = p.on_new_line() && p.after_head_name()
     if p.header is .Some(g) {
         p.header = .None
         p.ops.push(OP_SHIFT | DEDENT)
-        p.gap = SOFT_SPACE
+        p.gap = if stays { HARD } else { SOFT_SPACE }
         p.take()
         p.close_with(g, 0, 0, 0)
     } else {
+        if stays {
+            p.gap = HARD
+        }
         p.take()
     }
     if p.line_head is .Some(line) {
@@ -37,6 +42,7 @@ pub fn Parser.header(mut p: Parser) fails { SyntaxError } {
     // If the keyword starts a line without starting a statement, it will move up a line.
     let keyword = p.pos - 1
     if (p.statement == keyword || !starts_line(p.tokens[keyword]))
+        && p.closed.len() == 0
         && p.scan(.Header) is .Brace
     {
         p.gap = SPACE

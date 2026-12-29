@@ -29,6 +29,14 @@ pub struct ChainStart {
     marks: u64
 }
 
+/// Whether the token before the cursor is a `try` or `fail` that names something. On one line
+/// with what follows, it could become the word that starts an expression.
+@overflow(wrap)
+pub fn Parser.after_head_name(p: Parser) -> bool {
+    p.tokens[p.pos - 1].kind is .Try | .Fail
+        && !(p.pos > 1 && p.tokens[p.pos - 2].kind is .Dot)
+}
+
 /// Notes that the operator at the cursor may start a line, then takes it.
 @inline(always)
 @overflow(wrap)
@@ -44,7 +52,7 @@ pub fn Parser.mark_operator(mut p: Parser, level: u64) {
     // `return` its value and `try - x` an operand. There the source's line break has to stay.
     let last = p.tokens[p.pos - 1].kind
     let stays = last is .Return | .Break
-        || last is .Try | .Fail && p.on_new_line()
+        || p.kind() is .Minus | .Pipe && p.on_new_line() && p.after_head_name()
         || p.kind() is .Lt && p.on_new_line() && p.type_args_at_cursor()
     if p.kind() is .Lt {
         p.last_less = p.pos

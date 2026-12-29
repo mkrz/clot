@@ -649,16 +649,19 @@ pub fn Parser.head_takes_operand(p: Parser) -> bool {
     if next.kind is .Is | .As {
         return false
     }
+    if next.kind is .OrOr {
+        return p.kind_at(2) is .Arrow && !(p.kind() is .Assert)
+    }
     if p.kind() is .Assert
-        && next.kind is .LBrace | .Pipe | .OrOr | .For | .While | .Move
-            | .Return | .Break | .Continue
+        && next.kind is .LBrace | .Pipe | .For | .While | .Move | .Return
+            | .Break | .Continue
     {
         return false
     }
     next.kind.is_name()
         || next.kind is .Number | .Text | .Bytes | .CText | .Char | .Minus
             | .Bang | .Tilde | .LParen
-        || next.kind is .LBracket | .LBrace | .Dollar | .Pipe | .OrOr
+        || next.kind is .LBracket | .LBrace | .Dollar | .Pipe
         || next.kind is .SelfValue | .SelfType | .True | .False | .If | .Match
             | .Loop | .For | .While | .Move | .Return | .Break | .Continue
 }
