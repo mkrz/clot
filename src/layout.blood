@@ -133,6 +133,7 @@ pub struct Mark {
 /// The token reader and layout writer the grammar works on. Reused from file to file.
 pub struct Parser {
     tokens: Vec<Token> = []
+    pairs: Vec<u32> = []
     odd: Vec<OddWidth> = []
     odd_at: u64 = 0
     pos: u64 = 0

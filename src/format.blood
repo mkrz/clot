@@ -36,12 +36,14 @@ pub fn Formatter.without_scanner(mut f: Formatter) {
 /// Fills the parser's layout list. `scans` lets it take lines whole that already look right.
 priv fn Formatter.parse(mut f: Formatter, style: Style, scans: bool) fails { SyntaxError } {
     std.mem.swap(mut f.found.tokens, mut f.parser.tokens)
+    std.mem.swap(mut f.found.pairs, mut f.parser.pairs)
     std.mem.swap(mut f.found.odd, mut f.parser.odd)
     f.parser.start()
     f.parser.scans = scans
     f.parser.line_width = style.line_width
     let parsed = try f.parser.file()
     std.mem.swap(mut f.found.tokens, mut f.parser.tokens)
+    std.mem.swap(mut f.found.pairs, mut f.parser.pairs)
     std.mem.swap(mut f.found.odd, mut f.parser.odd)
     parsed?
 }

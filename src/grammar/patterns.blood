@@ -215,7 +215,7 @@ pub fn Parser.pattern_fields(mut p: Parser) fails { SyntaxError } {
 /// matching `}` tells.
 @overflow(wrap)
 pub fn Parser.pattern_fields_follow(p: Parser) -> bool {
-    let after = p.tokens[p.tokens[p.pos].pair.to_u64() + 1]
+    let after = p.tokens[p.pairs[p.pos].to_u64() + 1]
     if after.kind is .AndAnd | .OrOr {
         return true
     }

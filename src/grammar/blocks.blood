@@ -344,7 +344,7 @@ pub fn Parser.closure_follows(p: Parser) -> bool {
     match p.tokens[i].kind {
         .FatArrow => return true
         .LParen => {
-            let end = p.tokens[i].pair.to_u64()
+            let end = p.pairs[i].to_u64()
             return p.tokens[end + 1].kind is .Arrow
         }
         _ => {}
@@ -358,7 +358,7 @@ pub fn Parser.closure_follows(p: Parser) -> bool {
         }
         i += 1
         if p.tokens[i].kind is .Colon {
-            i = skip_type(p.tokens, i + 1, 0)
+            i = skip_type(p.tokens, p.pairs, i + 1, 0)
             if i == 0 {
                 return false
             }

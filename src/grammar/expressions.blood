@@ -140,7 +140,7 @@ pub fn Parser.pipe_opens_closure(p: Parser) -> bool {
         }
         i += 1
         if p.tokens[i].kind is .Colon {
-            i = skip_type(p.tokens, i + 1, 0)
+            i = skip_type(p.tokens, p.pairs, i + 1, 0)
             if i == 0 {
                 return false
             }
@@ -320,7 +320,7 @@ pub fn Parser.brace_attaches(p: Parser, literals: bool, path: bool) -> bool {
     if !p.in_condition(0) {
         return false
     }
-    let after = p.tokens[p.tokens[p.pos].pair.to_u64() + 1]
+    let after = p.tokens[p.pairs[p.pos].to_u64() + 1]
     after.kind is .Is && !starts_line(after) && p.brace_shape(p.pos) is .Fields | .Names
 }
 
@@ -476,7 +476,7 @@ pub fn Parser.expression_head(mut p: Parser, k: Kind, literals: bool) -> Option<
             if !(next is .LParen | .LBrace) || !literals || p.quotes > 0 || (k is .WithTimeout && next is .LBrace) {
                 return .None
             }
-            if next is .LParen && !(p.tokens[p.tokens[p.pos + 1].pair.to_u64() + 1].kind is .LBrace) {
+            if next is .LParen && !(p.tokens[p.pairs[p.pos + 1].to_u64() + 1].kind is .LBrace) {
                 return .None
             }
             p.take()
@@ -563,7 +563,7 @@ pub fn Parser.head_takes_operand(p: Parser) -> bool {
 
 @overflow(wrap)
 pub fn Parser.second_brace_follows(p: Parser) -> bool {
-    let after = p.tokens[p.tokens[p.pos + 1].pair.to_u64() + 1]
+    let after = p.tokens[p.pairs[p.pos + 1].to_u64() + 1]
     after.kind is .LBrace && !starts_line(after)
 }
 
@@ -742,7 +742,7 @@ pub fn Parser.parens(mut p: Parser) fails { SyntaxError } {
 /// `[a, b]`, `[a; 4]` or `[a for x in xs if y]`.
 @overflow(wrap)
 pub fn Parser.list(mut p: Parser) fails { SyntaxError } {
-    let end = p.tokens[p.pos].pair.to_u64()
+    let end = p.pairs[p.pos].to_u64()
     p.take()
     let head = p.width
     if p.kind() is .RBracket {

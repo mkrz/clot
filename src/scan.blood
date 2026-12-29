@@ -602,7 +602,7 @@ pub fn Parser.accept_line(mut p: Parser, first: u64, end: u64, at: u64, start: L
             tail = 1
         } else {
             // The brace has to open a body, and nothing may be attached to that body.
-            let behind = p.tokens[next.pair.to_u64() + 1]
+            let behind = p.tokens[p.pairs[end].to_u64() + 1]
             let opens_body = match start {
                 .Header => !(behind.kind is .AndAnd | .OrOr | .Is | .Pipe | .LBrace)
                 .Arm => (starts_line(behind) || behind.kind is .Comma) && !names_closure(p.tokens, end + 1)
@@ -618,7 +618,7 @@ pub fn Parser.accept_line(mut p: Parser, first: u64, end: u64, at: u64, start: L
         return .Unknown
     }
     if start is .Argument {
-        let shape = line_shape(p.tokens, first, end)
+        let shape = line_shape(p.tokens, p.pairs, first, end)
         let last = next.kind is .RParen || (found is .Comma && p.tokens[end + 1].kind is .RParen)
         if (last && !(shape is .Open)) || (!last && found is .Line) {
             return .Unknown
@@ -652,7 +652,7 @@ priv fn names_closure(tokens: [Token], at: u64) -> bool {
 
 /// The shape of the argument `tokens[first..end]`, as the parser would find it.
 @overflow(wrap)
-priv fn line_shape(tokens: [Token], first: u64, end: u64) -> Shape {
+priv fn line_shape(tokens: [Token], pairs: [u32], first: u64, end: u64) -> Shape {
     let shape: Shape = .Open
     let i = first
     while i < end {
@@ -661,7 +661,7 @@ priv fn line_shape(tokens: [Token], first: u64, end: u64) -> Shape {
         if k is .LParen | .LBracket | .LBrace {
             let attached = i > first && t.touches() && follows_value(tokens[i - 1].kind)
             shape = if k is .LParen && attached { .Call } else if k is .LBracket && attached { .Open } else { .Body }
-            i = t.pair.to_u64() + 1
+            i = pairs[i].to_u64() + 1
             continue
         }
         if k is .Is | .Fail | .Return | .Break || (i > first && operator_level(k) > 0 && !t.touches()) {

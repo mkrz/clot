@@ -142,12 +142,10 @@ pub const GAP_BLANKS: u8 = 2
 
 /// One token. `gap` is what the source has before it, after the previous token or comment: one of
 /// the `GAP_` values, or `GAP_BLANKS` plus the number of line breaks, up to 3.
-/// `pair` is the index of the closing bracket when this token opens one.
 @derive(Copy)
 pub struct Token {
     pub lo: u32
     pub hi: u32
-    pub pair: u32
     pub kind: Kind
     pub gap: u8
     pub flags: u8
@@ -174,6 +172,8 @@ pub struct Lexed {
     pub tokens: Vec<Token> = []
     pub comments: Vec<Comment> = []
     pub odd: Vec<OddWidth> = []
+    /// For a token that opens a bracket, the index of the one that closes it.
+    pub pairs: Vec<u32> = []
     /// Brackets still open while the lexer runs.
     pub open: Vec<u32> = []
     /// Whether spaces and line breaks are the only blanks between tokens.

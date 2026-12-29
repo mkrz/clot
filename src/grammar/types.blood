@@ -190,7 +190,7 @@ pub fn Parser.list_step(mut p: Parser, close: Kind) fails { SyntaxError } {
 /// `()`, `(A)`, `(A, B)` or `(A, B) -> C`; whether a plain `->` may still follow.
 @overflow(wrap)
 pub fn Parser.paren_type(mut p: Parser) -> bool fails { SyntaxError } {
-    let end = p.tokens[p.pos].pair.to_u64()
+    let end = p.pairs[p.pos].to_u64()
     if p.tokens[end + 1].kind is .Arrow {
         p.type_list(.LParen, .RParen)?
         p.result_type()?
@@ -245,7 +245,7 @@ pub fn Parser.splice(mut p: Parser) fails { SyntaxError } {
 
 /// The index after the type at `at`, or 0.
 @overflow(wrap)
-priv fn skip_type(tokens: [Token], at: u64, depth: u64) -> u64 {
+priv fn skip_type(tokens: [Token], pairs: [u32], at: u64, depth: u64) -> u64 {
     if depth > 32 {
         return 0
     }
@@ -255,13 +255,13 @@ priv fn skip_type(tokens: [Token], at: u64, depth: u64) -> u64 {
     }
     match tokens[i].kind {
         .LParen => {
-            let end = tokens[i].pair.to_u64()
+            let end = pairs[i].to_u64()
             let inner = i + 1
             while inner < end {
                 if tokens[inner].kind is .Mut | .Move {
                     inner += 1
                 }
-                inner = skip_type(tokens, inner, depth + 1)
+                inner = skip_type(tokens, pairs, inner, depth + 1)
                 if inner == 0 || inner > end {
                     return 0
                 }
@@ -277,7 +277,7 @@ priv fn skip_type(tokens: [Token], at: u64, depth: u64) -> u64 {
             if !(tokens[i + 1].kind is .LParen) {
                 return 0
             }
-            i = tokens[i + 1].pair.to_u64() + 1
+            i = pairs[i + 1].to_u64() + 1
         }
         .OrOr => i += 1
         .Pipe => {
@@ -286,7 +286,7 @@ priv fn skip_type(tokens: [Token], at: u64, depth: u64) -> u64 {
                 if tokens[i].kind is .Mut | .Move {
                     i += 1
                 }
-                i = skip_type(tokens, i, depth + 1)
+                i = skip_type(tokens, pairs, i, depth + 1)
                 if i == 0 {
                     return 0
                 }
@@ -299,8 +299,8 @@ priv fn skip_type(tokens: [Token], at: u64, depth: u64) -> u64 {
             i += 1
         }
         .LBracket => {
-            let end = tokens[i].pair.to_u64()
-            i = skip_type(tokens, i + 1, depth + 1)
+            let end = pairs[i].to_u64()
+            i = skip_type(tokens, pairs, i + 1, depth + 1)
             if i == 0 {
                 return 0
             }
@@ -312,7 +312,7 @@ priv fn skip_type(tokens: [Token], at: u64, depth: u64) -> u64 {
             }
             i = end + 1
         }
-        .Dollar => i = if tokens[i + 1].kind is .LParen { tokens[i + 1].pair.to_u64() + 1 } else { i + 2 }
+        .Dollar => i = if tokens[i + 1].kind is .LParen { pairs[i + 1].to_u64() + 1 } else { i + 2 }
         .SelfType => i += 1
         _ => {
             if tokens[i].kind is .Dyn && tokens[i + 1].kind.is_name() {
@@ -329,7 +329,7 @@ priv fn skip_type(tokens: [Token], at: u64, depth: u64) -> u64 {
                 i += 2
             }
             if tokens[i].kind is .Lt {
-                i = skip_type_args(tokens, i, depth + 1)
+                i = skip_type_args(tokens, pairs, i, depth + 1)
                 if i == 0 {
                     return 0
                 }
@@ -337,13 +337,13 @@ priv fn skip_type(tokens: [Token], at: u64, depth: u64) -> u64 {
         }
     }
     if tokens[i].kind is .Arrow {
-        i = skip_type(tokens, i + 1, depth + 1)
+        i = skip_type(tokens, pairs, i + 1, depth + 1)
         if i == 0 {
             return 0
         }
     }
     if tokens[i].kind is .From && tokens[i + 1].kind is .LBrace {
-        i = tokens[i + 1].pair.to_u64() + 1
+        i = pairs[i + 1].to_u64() + 1
     }
     if tokens[i].kind is .Fails && tokens[i + 1].kind is .Word {
         i += 2
@@ -353,13 +353,13 @@ priv fn skip_type(tokens: [Token], at: u64, depth: u64) -> u64 {
 
 /// The index after the `>` that closes the `<` at `at`, or 0.
 @overflow(wrap)
-priv fn skip_type_args(tokens: [Token], at: u64, depth: u64) -> u64 {
+priv fn skip_type_args(tokens: [Token], pairs: [u32], at: u64, depth: u64) -> u64 {
     let i = at + 1
     loop {
         if tokens[i].kind is .Number && i > at + 1 {
             i += 1
         } else {
-            i = skip_type(tokens, i, depth)
+            i = skip_type(tokens, pairs, i, depth)
             if i == 0 {
                 return 0
             }
@@ -385,7 +385,7 @@ pub fn Parser.type_args_follow(p: Parser) -> bool {
     if !(p.kind() is .Lt) || p.on_new_line() {
         return false
     }
-    let end = skip_type_args(p.tokens, p.pos, 0)
+    let end = skip_type_args(p.tokens, p.pairs, p.pos, 0)
     if end == 0 {
         return false
     }
