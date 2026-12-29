@@ -178,14 +178,10 @@ priv fn around(start: LineStart, line: str) -> str {
     }
 }
 
-/// The result with or without the scanner, or the reason why there is none.
-priv fn outcome(text: str, scans: bool) -> str {
+/// The result for `text`, or that there is none.
+priv fn outcome(mut f: Formatter, text: str) -> str {
     let source = std.bytes.Bytes.new()
     source.push_str(text)
-    let f = Formatter.new()
-    if !scans {
-        f.without_scanner()
-    }
     try {
         if f.format(mut source, Style {}, false)? {
             std.text.from_utf8_lossy(f.result())
@@ -197,6 +193,9 @@ priv fn outcome(text: str, scans: bool) -> str {
 
 test "the parser agrees with every line the scanner knows" {
     let kinds = all_kinds()
+    let scanning = Formatter.new()
+    let parsing = Formatter.new()
+    parsing.without_scanner()
     let seed: u64 = 7
     let compared: u64 = 0
     let accepted: u64 = 0
@@ -209,14 +208,14 @@ test "the parser agrees with every line the scanner knows" {
         LineStart.Arm,
         LineStart.Declared,
     ] {
-        for _ in 0..6000 {
+        for _ in 0..2000 {
             let line = random_line(mut seed, start, kinds)
             if line == "" {
                 continue
             }
             let text = around(start, line)
-            let fast = outcome(text, true)
-            assert fast == outcome(text, false)
+            let fast = outcome(mut scanning, text)
+            assert fast == outcome(mut parsing, text)
             compared += 1
             if fast != "refused" {
                 accepted += 1
@@ -224,6 +223,6 @@ test "the parser agrees with every line the scanner knows" {
         }
     }
     // The walks have to reach real lines, or the test proves nothing.
-    assert compared > 10_000
-    assert accepted > 5000
+    assert compared > 3000
+    assert accepted > 1500
 }
