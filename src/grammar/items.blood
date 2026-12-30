@@ -568,7 +568,8 @@ pub fn Parser.function(mut p: Parser, owner: Owner) fails { SyntaxError } {
         if p.kind() is .At {
             p.take()
             p.name()?
-            p.call_args()?
+            // `@intrinsic("name")` takes no comma behind the name.
+            p.parens()?
         } else {
             p.expect(.Text, "the symbol in quotes")?
         }

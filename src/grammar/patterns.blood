@@ -217,7 +217,7 @@ pub fn Parser.goes_on(p: Parser, at: u64) -> bool {
         let after = p.tokens[at + 1]
         return !(after.kind is .LBrace || after.flags & UPPER != 0)
     }
-    if next is .From {
+    if next is .From | .Catch {
         return p.tokens[at + 1].kind is .LBrace
     }
     (next >= .Question && next <= .Coalesce && !(next is .Range | .Bang | .Tilde | .Ellipsis))

@@ -422,6 +422,7 @@ test "words around braces in a condition read as Blood reads them" {
     assert_stays("fn f() {\n    if x is .None {\n        y\n    }\n    is(y)\n}\n")?
     assert_stays("fn f() {\n    if (T.A) { y: 1 } is .A {\n        g()\n    }\n}\n")?
     assert_stays("fn f() -> T { (T.A) { y: 1 } }\n")?
+    assert_stays("fn f() {\n    try { g()? };\n    catch { e => h(e) }\n}\n")?
     // One name between two `|` that start lines is an alternative, not a closure.
     assert_becomes(
         "fn f() { while x is .A {}\n|B\n|C {} { g() } }",
@@ -435,7 +436,11 @@ test "assert is checks a value named is" {
     assert_stays("fn f(is: bool) { assert is }\n")?
 }
 
-test "with_timeout takes no comma behind its value" {
+test "with_timeout and @intrinsic take no comma behind their value" {
+    assert_becomes(
+        "fn bits(x: f64) -> u64 = @intrinsic( // note\n\"cast\")",
+        "fn bits(x: f64) -> u64 = @intrinsic( // note\n    \"cast\"\n)\n",
+    )?
     assert_becomes(
         "fn f() { with_timeout(std.time.seconds(a_long_name_for_the_seconds_to_wait).plus(another_long_name)) { g() } }",
         """
