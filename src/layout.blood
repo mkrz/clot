@@ -50,7 +50,7 @@ priv const GAP_MASK: u64 = 15 << 4
 /// has to fit; if it doesn't, the whole file is laid out again without the line scanner.
 /// The tail is how many characters follow on the line.
 priv const KEEP_TAIL_SHIFT: u64 = 4
-priv const KEEP_TAIL_MASK: u64 = 3
+priv const KEEP_TAIL_MASK: u64 = 15
 priv const KEEP_TOKENS_SHIFT: u64 = 8
 priv const KEEP_STEPS_SHIFT: u64 = 36
 priv const KEEP_MAX: u64 = (1 << 28) - 1
@@ -110,6 +110,19 @@ pub enum Shape {
     Call
     /// Operators, assignments, everything else.
     Open
+}
+
+/// What a value is to the `{` after it, in Blood's terms. Brackets around the value change nothing.
+@derive(Copy, Eq)
+pub enum Base {
+    /// Takes no fields.
+    Other
+    /// Names a type: `Pair`, `.Dot` or `Pair<u8>`.
+    Path
+    /// Ends in `.name`.
+    Field
+    /// Ends in a quote's `$x`.
+    Splice
 }
 
 /// A group while the parser is still inside it.
@@ -187,6 +200,8 @@ pub struct Parser {
     dots: Vec<Mark> = []
     /// Width right after the opening bracket of the last `Shape.Body` or `Shape.Call`.
     body_width: u64 = 0
+    /// The last value.
+    base: Base = .Other
     depth: u64 = 0
     /// Token that starts the current statement: an `if` there always opens its branches.
     statement: u64 = 0
@@ -234,6 +249,7 @@ pub fn Parser.start(mut p: Parser) {
     p.marks.clear()
     p.dots.clear()
     p.body_width = 0
+    p.base = .Other
     p.depth = 0
     p.statement = std.u64.MAX
     p.quotes = 0
@@ -424,17 +440,17 @@ pub fn Parser.begin(mut p: Parser) -> Stretch {
 }
 
 /// Ends the stretch: if the source has it as one line would, the printer can keep it whole.
-/// `comma` counts a comma that follows it on the line.
+/// `tail` counts the characters that follow it on the line.
 @inline(always)
 @overflow(wrap)
-pub fn Parser.end(mut p: Parser, s: Stretch, comma: u64) {
+pub fn Parser.end(mut p: Parser, s: Stretch, tail: u64) {
     if p.misfits != s.misfits || p.breaks != s.breaks || p.pos - s.token < 2 {
         return
     }
     let steps = p.ops.len() - 1 - s.op
     if steps <= KEEP_MAX {
         p.ops[s.op] = OP_KEEP
-            | comma
+            | tail << KEEP_TAIL_SHIFT
             | (p.pos - s.token) << KEEP_TOKENS_SHIFT
             | steps << KEEP_STEPS_SHIFT
     }

@@ -464,6 +464,42 @@ test "a type in brackets may start a literal, a value may not" {
     assert formatted("fn f() { if (true) {} is _ }", Style {})?.contains("if (true)\n    {}")
 }
 
+test "a spliced name makes a record wherever Blood reads one" {
+    let computed = "if E.$$(variant()) { ..$$fields } is .V && enabled {"
+    assert_stays("fn f() {\n    quote {\n        $computed\n            g()\n        }\n    }\n}\n")?
+    assert_stays("fn f() {\n    quote {\n        ($$t.$$v) { ..$$fields }\n    }\n}\n")?
+    let long = "fn f() { quote { let a = $$record_type { ..$$field_initializers_for_record } } }"
+    assert formatted(long, Style { line_width: 60 })?.contains("$$record_type {\n")
+}
+
+test "code inside a splice keeps no commas for the braces around it" {
+    assert_becomes("fn f() { quote { if a is true && T { x, ..$$({\nT { y }\n}) } is _ {} } }", """
+        fn f() {
+            quote {
+                if a is true && T { x, ..$$({ T { y } }) } is _ {}
+            }
+        }
+
+        """)?
+    let nested = "fn f() { quote { if x is _ && T { a, ..$$(if b\n{} is _) } is _ {} } }"
+    assert formatted(nested, Style {})?.contains("if b\n")
+}
+
+test "a field of a call names a type as Blood reads it" {
+    assert_stays("fn f() {\n    if g(x).y { a: 1 } is _ {\n        h()\n    }\n}\n")?
+}
+
+test "an empty body and its else count toward the width" {
+    let narrow = Style { line_width: 40 }
+    assert formatted("fn f() { if a && bbbbbbbbbbbbbbbbbbbbbbbbb {} }", narrow)?
+        == "fn f() {\n    if a && bbbbbbbbbbbbbbbbbbbbbbbbb {}\n}\n"
+    assert formatted("fn f() { if a && bbbbbbbbbbbbbbbbbbbbbbbbbb {} }", narrow)?
+        == "fn f() {\n    if a\n        && bbbbbbbbbbbbbbbbbbbbbbbbbb\n    {}\n}\n"
+    let other = "fn f() { if a && bbbbbbbbbbbbbbbbbbb {} else { g() } }"
+    assert formatted(other, narrow)?.contains("if a\n")
+    assert formatted("fn f() { if a is .Bbbbbbbbbbbbbbbbbbbbbb {} {} }", narrow)?.contains("if a\n")
+}
+
 test "empty braces go below a long variant together with the body's" {
     let source = "fn f(x: E) { if x is .AnAccountWithAnExpiredAuthorizationCredential {} { return } }"
     assert formatted(source, Style { line_width: 60 })?.contains("Credential\n        {} {\n")

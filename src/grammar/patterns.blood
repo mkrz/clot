@@ -79,10 +79,11 @@ priv fn Parser.path_pattern(mut p: Parser, braces: bool) fails { SyntaxError } {
         if !braces && p.kind_at(1) is .RBrace {
             // Nothing can break inside `{}`, so it may go below a long name.
             let op = p.ops.len()
-            let width = if p.kind_at(2) is .LBrace { p.width - 2 } else { p.width }
+            let width = p.width
             p.gap = FILL
             p.pattern_fields()?
             p.set_fill(op, width)
+            p.closed.push(Closed { op, width: p.width })
         } else {
             p.gap = SPACE
             p.pattern_fields()?
@@ -157,6 +158,14 @@ pub fn Parser.item_end(mut p: Parser, close: Kind, lone_comma: bool) fails { Syn
     }
     p.comma(ALWAYS)
     p.gap = SOFT_ITEM
+}
+
+/// Whether the braces before the cursor keep their commas. Only they do, not what is inside them.
+@inline(always)
+pub fn Parser.keeps_commas(mut p: Parser) -> bool {
+    let stays = p.pos < p.names_end
+    p.names_end = 0
+    stays
 }
 
 /// After an item in `{...}`: a broken list separates its items with line breaks alone, unless its
@@ -244,7 +253,7 @@ pub fn Parser.pattern_fields(mut p: Parser) fails { SyntaxError } {
     p.ops.push(OP_SHIFT | INDENT)
     p.gap = SOFT_SPACE
     p.patterns += 1
-    let stays = p.pos < p.names_end
+    let stays = p.keeps_commas()
     while !(p.kind() is .RBrace) {
         if p.kind() is .Range {
             p.take()
