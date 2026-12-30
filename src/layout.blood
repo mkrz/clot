@@ -59,6 +59,8 @@ priv const INDENT: u64 = 1 << 6
 /// The indent of a group that can hug its last item: it doesn't apply then.
 priv const INDENT_ITEMS: u64 = 1 << 7
 priv const DEDENT_ITEMS: u64 = 1 << 8
+/// A signature starts on this line.
+priv const SIGNATURE: u64 = 1 << 9
 priv const LAST_SHIFT: u64 = 16
 
 /// `OP_OPEN`: the group holds a line break already.
@@ -79,6 +81,8 @@ priv const HEAD_MAX: u64 = (1 << 16) - 1
 /// With `GROUP_HUG`, a chain of one operator whose right side is a literal, a list or a block. The
 /// step after the opening one holds the width of both sides.
 priv const GROUP_CHAIN: u64 = 1 << 60
+/// A function's body: it opens if the signature spans lines.
+priv const GROUP_BODY: u64 = 1 << 61
 priv const RIGHT_SHIFT: u64 = 16
 priv const LEFT_SHIFT: u64 = 36
 

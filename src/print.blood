@@ -41,6 +41,9 @@ pub struct Printer {
     check_only: bool = false
     column: u64 = 0
     indent: u64 = 0
+    /// Lines started so far, and that count where the last signature began.
+    lines: u64 = 0
+    signature: u64 = 0
     /// The indent of the current line if it starts with a closing bracket.
     closer: u64 = NO_CLOSER
     frames: Vec<Frame> = []
@@ -77,6 +80,8 @@ pub fn Printer.start(
     w.check_only = check_only
     w.column = 0
     w.indent = 0
+    w.lines = 0
+    w.signature = 0
     w.closer = NO_CLOSER
     w.frames.clear()
     w.mode = .Broken
@@ -227,6 +232,7 @@ pub fn Printer.put(
 @inline(always)
 @overflow(wrap)
 pub fn Printer.new_line(mut w: Printer, blank: bool, style: Style) {
+    w.lines += 1
     w.breaks = if blank { 2 } else { 1 }
     w.spaces = w.indent * style.indent_width
     w.column = w.spaces
@@ -445,7 +451,7 @@ pub fn Printer.open(mut w: Printer, step: u64, next: u64, style: Style) {
         0
     }
     let flat = (step >> FLAT_SHIFT) & FLAT_MAX
-    w.mode = if step & GROUP_CHAIN != 0 {
+    w.mode = if step & (GROUP_CHAIN | GROUP_BODY) != 0 {
         w.special_mode(step, next, flat + tail, left, style)
     } else if step & GROUP_HARD == 0 && flat + tail <= left {
         .Flat
@@ -464,7 +470,7 @@ pub fn Printer.open(mut w: Printer, step: u64, next: u64, style: Style) {
     w.tail = tail
 }
 
-/// How to print a chain of one operator with a bracketed right side.
+/// How to print a function's body, or a chain of one operator with a bracketed right side.
 @inline(never)
 @overflow(wrap)
 priv fn Printer.special_mode(
@@ -475,8 +481,14 @@ priv fn Printer.special_mode(
     left: u64,
     style: Style,
 ) -> Mode {
+    if step & GROUP_BODY != 0 && w.lines != w.signature {
+        return .Broken
+    }
     if step & GROUP_HARD == 0 && width <= left {
         return .Flat
+    }
+    if step & GROUP_BODY != 0 {
+        return .Broken
     }
     let below = (w.indent + 1) * style.indent_width
         + ((next >> RIGHT_SHIFT) & FLAT_MAX)
@@ -526,6 +538,9 @@ pub fn Printer.print(
                 }
                 if step & INDENT != 0 {
                     w.indent += 1
+                }
+                if step & SIGNATURE != 0 {
+                    w.signature = w.lines
                 }
                 if step & (INDENT_ITEMS | DEDENT_ITEMS) != 0
                     && !(w.mode is .Hugged)

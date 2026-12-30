@@ -70,10 +70,102 @@ test "parameters break one per line with a trailing comma" {
             mut store: Store,
             move key: Vec<u8>,
             move value: Vec<u8>,
-        ) -> Option<Vec<u8>> { x }
+        ) -> Option<Vec<u8>> {
+            x
+        }
 
         """,
     )?
+}
+
+test "needs and fails move to their own lines before the parameters break" {
+    assert_becomes("fn f(a: u64) -> u64 needs { A } fails { B } { a }", """
+        fn f(a: u64) -> u64 needs { A } fails { B } { a }
+
+        """)?
+    assert_becomes(
+        "fn run(dir: str) -> Vec<Finding> needs { clinic.Lab, std.tasks.Tasks } fails { lab.Failure } { x }",
+        """
+        fn run(dir: str) -> Vec<Finding>
+            needs { clinic.Lab, std.tasks.Tasks }
+            fails { lab.Failure }
+        {
+            x
+        }
+
+        """,
+    )?
+    // The clauses go back up when the parameters had to break anyway.
+    assert_becomes(
+        "fn put(mut store: Store, move key: Vec<u8>, move value: Vec<u8>, now: u64) -> u64 fails { Full } { x }",
+        """
+        fn put(
+            mut store: Store,
+            move key: Vec<u8>,
+            move value: Vec<u8>,
+            now: u64,
+        ) -> u64 fails { Full } {
+            x
+        }
+
+        """,
+    )?
+}
+
+test "every clause of a signature gets a line, with or without a body" {
+    assert_becomes(
+        "fn half(number: u64) -> u64 requires number % 2 == 0 && is_small(number) ensures { r => r * 2 == number } { number / 2 }",
+        """
+        fn half(number: u64) -> u64
+            requires number % 2 == 0 && is_small(number)
+            ensures { r => r * 2 == number }
+        {
+            number / 2
+        }
+
+        """,
+    )?
+    assert_becomes(
+        "service Disk {\n    fn read(path: str, at: u64) -> Vec<u8> needs { std.sys.Fs } fails { NotFound, Broken }\n}",
+        """
+        service Disk {
+            fn read(path: str, at: u64) -> Vec<u8>
+                needs { std.sys.Fs }
+                fails { NotFound, Broken }
+        }
+
+        """,
+    )?
+    assert_becomes(
+        "layer Real(root: str): Disk needs { std.sys.Fs, std.sys.Clock, std.sys.Random } { fn a() {} }",
+        """
+        layer Real(root: str): Disk
+            needs { std.sys.Fs, std.sys.Clock, std.sys.Random }
+        {
+            fn a() {}
+        }
+
+        """,
+    )?
+}
+
+test "a clause list breaks only if its own line is too long" {
+    assert formatted(
+        "fn main() -> u8 needs { std.sys.Fs, std.sys.Net, std.sys.Unix } { 0 }",
+        Style { line_width: 40 },
+    )?
+        == """
+        fn main() -> u8
+            needs {
+                std.sys.Fs
+                std.sys.Net
+                std.sys.Unix
+            }
+        {
+            0
+        }
+
+        """
 }
 
 test "an operator stays behind the bracket its left side ends in" {

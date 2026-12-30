@@ -7,6 +7,8 @@ pub enum BlockStyle {
     Open
     /// Stays on the line if it holds one short expression.
     Inline
+    /// Like `Inline`, for a function: it opens if the signature spans lines.
+    Function
     /// A branch of an `if` that is a value: it breaks together with the other branches.
     Shared
 }
@@ -87,7 +89,7 @@ pub fn Parser.block_rest(
         p.leave()
         return
     }
-    let group: Option<Group> = if style is .Inline {
+    let group: Option<Group> = if style is .Inline | .Function {
         .Some(p.open())
     } else {
         .None
@@ -107,7 +109,7 @@ pub fn Parser.block_rest(
     p.gap_before_close(SOFT_SPACE)
     p.take()
     if group is .Some(g) {
-        p.close_with(g, 0, 0, 0)
+        p.close_with(g, 0, if style is .Function { GROUP_BODY } else { 0 }, 0)
     }
     p.leave()
 }

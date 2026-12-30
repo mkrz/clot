@@ -185,7 +185,7 @@ pub fn Parser.generics(mut p: Parser) fails { SyntaxError } {
     p.take()
 }
 
-/// A body that always opens: `one` reads each entry.
+/// A body that always opens.
 pub fn Parser.open_body(
     mut p: Parser,
     what: str,
@@ -194,7 +194,7 @@ pub fn Parser.open_body(
     if !(p.kind() is .LBrace) {
         fail p.expected(what)
     }
-    p.take()
+    p.open_brace()?
     if p.kind() is .RBrace && p.tokens[p.pos].flags & HAS_COMMENT == 0 {
         p.take()
         return false
@@ -379,7 +379,11 @@ pub fn Parser.layer(mut p: Parser) fails { SyntaxError } {
         p.gap = SPACE
         p.typ()?
     }
-    p.rows()?
+    if p.kind() is .Needs | .Fails {
+        let g = p.open_clauses()
+        p.rows()?
+        p.header = .Some(g)
+    }
     p.members(.Layer)?
 }
 
@@ -429,11 +433,19 @@ pub fn Parser.params(mut p: Parser) fails { SyntaxError } {
     p.close_with(g, 0, 0, 0)
 }
 
+/// The clauses after a signature and the body's `{` share a group. The line before it ends the
+/// parameters' group, so the clauses move to lines of their own before the parameters do.
+pub fn Parser.open_clauses(mut p: Parser) -> Group {
+    let g = p.open()
+    p.ops.push(OP_SHIFT | INDENT)
+    g
+}
+
 /// ` needs { .. }` and ` fails { .. }`.
 pub fn Parser.rows(mut p: Parser) fails { SyntaxError } {
     while p.kind() is .Needs | .Fails {
-        p.take_spaced()
-        p.gap = SPACE
+        p.gap = SOFT_SPACE
+        p.take_then_space()
         if p.kind() is .LBrace {
             p.row()?
         } else {
@@ -465,10 +477,11 @@ pub fn Parser.row(mut p: Parser) fails { SyntaxError } {
 @overflow(wrap)
 pub fn Parser.function(mut p: Parser, owner: Owner) fails { SyntaxError } {
     p.take_then_space()
+    p.ops.push(OP_SHIFT | SIGNATURE)
     p.path()?
     p.generics()?
     p.params()?
-    // The parameters break before anything after them does, so their tail runs to the body.
+    // The parameters break before the result type does, so their tail runs to its end.
     let params: Option<Closed> = if p.closed.len() > 0 {
         .Some(p.closed[p.closed.len() - 1])
     } else {
@@ -492,21 +505,36 @@ pub fn Parser.function(mut p: Parser, owner: Owner) fails { SyntaxError } {
             }
         }
     }
+    let width = p.width
+    let clauses: Option<Group> = if p.kind() is .Needs | .Fails | .Requires
+        | .Ensures {
+        .Some(p.open_clauses())
+    } else {
+        .None
+    }
     p.rows()?
     while p.kind() is .Requires | .Ensures {
-        p.take_spaced()
-        p.gap = SPACE
+        p.gap = SOFT_SPACE
+        p.take_then_space()
         if p.kind() is .LBrace && p.closure_follows() {
             p.brace_closure()?
         } else {
             let _ = p.long_expr(.Condition)?
         }
     }
-    let width = p.width
+    if clauses is .Some(g) {
+        if p.kind() is .LBrace {
+            p.header = .Some(g)
+        } else {
+            p.close(g)
+        }
+    }
     if p.kind() is .LBrace {
-        width += 2
+        if clauses is .None {
+            width += if p.kind_at(1) is .RBrace { 3 } else { 2 }
+        }
         p.gap = SPACE
-        p.block(.Inline)?
+        p.block(.Function)?
     } else if p.kind() is .Assign {
         p.take_spaced()
         p.gap = SPACE
@@ -517,7 +545,9 @@ pub fn Parser.function(mut p: Parser, owner: Owner) fails { SyntaxError } {
         } else {
             p.expect(.Text, "the symbol in quotes")?
         }
-        width = p.width
+        if clauses is .None {
+            width = p.width
+        }
         p.item_line_end()?
     } else if owner is .File {
         fail p.expected("the function's body")
