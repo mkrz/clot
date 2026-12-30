@@ -130,28 +130,25 @@ priv fn soften_operator(mut ops: Vec<u64>, m: Mark, width: u64, breaks: u64) {
     soften(mut ops, m.op, SOFT_SPACE | glue)
 }
 
-/// Notes how wide the pattern behind the last operator is, the `is` at token `at`.
+/// Notes how wide the pattern behind the last operator is, the `is` at token `at`. Only its first
+/// alternative has to share the line with it.
 @overflow(wrap)
 pub fn Parser.mark_pattern(mut p: Parser, at: u64) {
     let last = p.marks.len() - 1
-    if p.alternative != 0 {
-        p.marks[last].closed.width = p.alternative
-        return
-    }
+    p.marks[last].closed.width = p.alternative
     let m = p.marks[last]
     let i = at + 1
+    // ` is `, the path and the bracket.
     let head: u64 = 4
-    while i < p.pos {
+    while i < p.pos && !(p.tokens[i].kind is .LParen | .LBrace | .Pipe) {
         head += (p.tokens[i].hi - p.tokens[i].lo).to_u64()
-        if p.tokens[i].kind is .LParen | .LBrace {
-            break
-        }
         i += 1
     }
-    if i < p.pos && !is_fixed(p.ops, m) {
-        let width = std.num.min(p.width - m.width, SIDE_MAX)
-        p.ops[m.op] |= width << PATTERN_SHIFT
-            | std.num.min(head + 1, SIDE_MAX) << PATTERN_HEAD_SHIFT
+    if i < p.pos && p.tokens[i].kind is .LParen | .LBrace && !is_fixed(p.ops, m) {
+        head += if p.tokens[i].kind is .LBrace { 2 } else { 1 }
+        let end = if p.alternative != 0 { p.alternative } else { p.width }
+        p.ops[m.op] |= std.num.min(end - m.width, SIDE_MAX) << PATTERN_SHIFT
+            | std.num.min(head, SIDE_MAX) << PATTERN_HEAD_SHIFT
     }
 }
 

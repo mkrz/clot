@@ -156,13 +156,13 @@ pub fn Parser.starts_statement(p: Parser, k: Kind) -> bool {
     if !(k is .Minus | .Pipe | .OrOr) || !p.on_new_line() || !p.tokens[p.pos + 1].touches() {
         return false
     }
-    k is .Minus || (k is .Pipe && p.pipe_opens_closure())
+    k is .Minus || (k is .Pipe && p.pipe_opens_closure(p.pos))
 }
 
-/// Whether the `|` at the cursor opens closure parameters: `|a|`, `|a, b|` or `|a: T|`.
+/// Whether the `|` at `at` opens closure parameters: `|a|`, `|a, b|` or `|a: T|`.
 @overflow(wrap)
-pub fn Parser.pipe_opens_closure(p: Parser) -> bool {
-    let i = p.pos + 1
+pub fn Parser.pipe_opens_closure(p: Parser, at: u64) -> bool {
+    let i = at + 1
     loop {
         if p.tokens[i].kind is .Mut | .Move {
             i += 1

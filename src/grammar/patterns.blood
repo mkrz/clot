@@ -261,7 +261,8 @@ pub fn Parser.pattern_fields(mut p: Parser) fails { SyntaxError } {
 /// matching `}` tells.
 @overflow(wrap)
 pub fn Parser.fields_follow(p: Parser, open: u64) -> bool {
-    let after = p.tokens[p.pairs[open].to_u64() + 1]
+    let behind = p.pairs[open].to_u64() + 1
+    let after = p.tokens[behind]
     if after.kind is .AndAnd | .OrOr {
         return true
     }
@@ -272,6 +273,10 @@ pub fn Parser.fields_follow(p: Parser, open: u64) -> bool {
             || (shape is .Names && !starts_line(p.tokens[open]))
     }
     if after.kind is .Pipe {
+        if starts_line(after) && p.tokens[behind + 1].touches() && p.pipe_opens_closure(behind) {
+            // The braces were the body, and a closure starts the next line.
+            return false
+        }
         return shape is .Fields | .Names || p.tokens[open + 1].kind is .RBrace
     }
     after.kind is .Is && p.in_condition(1) && shape is .Fields | .Names

@@ -369,6 +369,7 @@ test "braces that a header could mistake for its body keep their line" {
         }
 
         """)?
+    assert_stays("fn f() {\n    if a is .A {}\n    |y| y\n}\n")?
     // A body right behind a path is no part of the pattern.
     let body = "fn f() { if very_long_choice is .Green { return true } }"
     assert formatted(body, narrow)?.contains("very_long_choice\n        is .Green\n    {\n")
@@ -407,6 +408,11 @@ test "a line break that Blood needs before is stays, with alternatives too" {
 test "a pattern that has to break does so beside the value" {
     let source = "fn f(x: u8) -> (bool, bool) { (x is .Some(_), true) }"
     assert formatted(source, Style { line_width: 20 })?.contains("        x is .Some(\n")
+    // The bracket may take the last column, and alternatives change nothing.
+    for tested in ["id is .Some(_)", "id is .Some(1) | .Some(2)"] {
+        let exact = "fn f(id: u8) -> (bool, bool) { ($tested, true) }"
+        assert formatted(exact, Style { line_width: 20 })?.contains("        id is .Some(\n")
+    }
 }
 
 test "short values fill their lines and a grid keeps its own" {
