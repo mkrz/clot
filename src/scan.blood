@@ -684,10 +684,13 @@ pub fn Parser.accept_line(
             let behind = p.tokens[after_body]
             let opens_body = match start {
                 .Header => !(behind.kind is .AndAnd | .OrOr | .Is | .Pipe | .LBrace)
-                .Arm => (
-                    behind.kind is .Comma
-                        || starts_line(behind) && !continues_line(p.tokens, after_body)
-                ) && !names_closure(p.tokens, end + 1)
+                // Behind an operator the brace is a value, which may move to the next line.
+                .Arm => p.tokens[end - 1].kind is .FatArrow
+                    && (
+                        behind.kind is .Comma
+                            || starts_line(behind) && !continues_line(p.tokens, after_body)
+                    )
+                    && !names_closure(p.tokens, end + 1)
                 _ => false
             }
             if !opens_body {
