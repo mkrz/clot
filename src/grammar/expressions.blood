@@ -581,7 +581,8 @@ pub fn Parser.expression_head(mut p: Parser, k: Kind, literals: bool) -> Option<
             }
             p.take()
             if p.kind() is .LParen {
-                p.call_args()?
+                // Unlike a call, this takes no comma behind the value.
+                p.parens()?
             }
             p.gap = SPACE
             p.block(.Open)?
@@ -699,7 +700,8 @@ pub fn Parser.head_takes_operand(p: Parser) -> bool {
             || p.kind_at(2) is .Number && !starts_line(p.tokens[p.pos + 2])
     }
     if next.kind is .Is {
-        return false
+        // `assert is` checks a value named `is`.
+        return p.kind() is .Assert
     }
     if next.kind is .OrOr {
         return p.kind_at(2) is .Arrow && !(p.kind() is .Assert)

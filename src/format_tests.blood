@@ -431,6 +431,26 @@ test "words around braces in a condition read as Blood reads them" {
     assert formatted(long, Style { line_width: 60 })?.contains("session\n        is .None {} {\n")
 }
 
+test "assert is checks a value named is" {
+    assert_stays("fn f(is: bool) { assert is }\n")?
+}
+
+test "with_timeout takes no comma behind its value" {
+    assert_becomes(
+        "fn f() { with_timeout(std.time.seconds(a_long_name_for_the_seconds_to_wait).plus(another_long_name)) { g() } }",
+        """
+        fn f() {
+            with_timeout(
+                std.time.seconds(a_long_name_for_the_seconds_to_wait).plus(another_long_name)
+            ) {
+                g()
+            }
+        }
+
+        """,
+    )?
+}
+
 test "a pattern that breaks below its value keeps the indent of its is" {
     assert_becomes(
         "fn f() { let ok = a_long_value_that_fills_nearly_all_of_this_line_already_here is Entry { first_field_name: a, second_field_name: b, third_field_name: c } }",
