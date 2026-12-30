@@ -382,12 +382,18 @@ priv fn Parser.holds_path(p: Parser, start: u64) -> bool {
         first += 1
         last -= 1
     }
+    // Names with a dot between them; `(assert ok)` is none.
+    let after_name = false
     for t in p.tokens[first..last + 1] {
-        if !(t.kind is .Dot | .SelfType | .SelfValue || t.kind.is_member()) {
+        if t.kind is .Dot {
+            after_name = false
+        } else if !after_name && (t.kind is .SelfType | .SelfValue || t.kind.is_member()) {
+            after_name = true
+        } else {
             return false
         }
     }
-    true
+    after_name
 }
 
 /// A line that starts with `.Name` or `.{` is a new value, not a field of the one before.
@@ -648,7 +654,9 @@ priv fn Parser.word_opens(mut p: Parser, k: Kind) -> bool {
         && (tested || p.prefers_fields)
         && p.tokens[open + 1].kind.is_name()
         && p.tokens[open + 2].kind is .Comma
-    if lists {
+    // A body's `{` moves up to the words' line, unless there is a comment before it.
+    let moves_up = body.kind is .LBrace && body.flags & HAS_COMMENT == 0
+    if lists && !(p.prefers_fields && moves_up) {
         p.names_end = behind - 1
     }
     lists
