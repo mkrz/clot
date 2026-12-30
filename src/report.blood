@@ -9,8 +9,7 @@ pub enum Voice {
 }
 
 pub fn Voice.of_terminal() -> Voice needs { std.sys.Stdio, std.sys.Env } {
-    let quiet = std.sys.Env.var("CI") is .Some(_)
-        || std.sys.Env.var("NO_COLOR") is .Some(_)
+    let quiet = std.sys.Env.var("CI") is .Some(_) || std.sys.Env.var("NO_COLOR") is .Some(_)
     if std.sys.Stdio.is_tty(1) && !quiet {
         .Lively
     } else {
@@ -56,11 +55,7 @@ pub fn Summary.text(s: Summary, voice: Voice) -> str {
     let bleeding = s.check && changed > 0
     if bleeding {
         for path in s.changed {
-            out.push(if lively {
-                "  \u{1b}[31m●\u{1b}[0m $path\n"
-            } else {
-                "$path\n"
-            })
+            out.push(if lively { "  \u{1b}[31m●\u{1b}[0m $path\n" } else { "$path\n" })
         }
     }
     let line = if bleeding {

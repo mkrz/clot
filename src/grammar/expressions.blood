@@ -30,9 +30,7 @@ priv fn is_atom(k: Kind) -> bool {
 }
 
 @inline(always)
-priv fn ends_expression(k: Kind) -> bool {
-    k is .Comma | .RParen | .RBrace | .RBracket | .Semi
-}
+priv fn ends_expression(k: Kind) -> bool { k is .Comma | .RParen | .RBrace | .RBracket | .Semi }
 
 /// One expression with its assignment, up to the separator or bracket after it.
 @inline(always)
@@ -45,16 +43,10 @@ pub fn Parser.expr(mut p: Parser) -> Shape fails { SyntaxError } {
 }
 
 @overflow(wrap)
-pub fn Parser.long_expr(
-    mut p: Parser,
-    within: Within,
-) -> Shape fails { SyntaxError } {
+pub fn Parser.long_expr(mut p: Parser, within: Within) -> Shape fails { SyntaxError } {
     p.enter()?
     let shape = p.coalesced(within)?
-    if (p.kind() is .Range | .RangeEq)
-        && !(within is .Bound | .HeaderBound)
-        && !p.on_new_line()
-    {
+    if (p.kind() is .Range | .RangeEq) && !(within is .Bound | .HeaderBound) && !p.on_new_line() {
         p.take()
         p.coalesced(if within is .Header { .Condition } else { within })?
         shape = .Open
@@ -64,10 +56,7 @@ pub fn Parser.long_expr(
         p.gap = SPACE
         p.inherit(within)?
         shape = .Open
-    } else if p.kind() is .Gt
-        && p.kind_at(1) is .Gt
-        && p.kind_at(2) is .Assign
-    {
+    } else if p.kind() is .Gt && p.kind_at(1) is .Gt && p.kind_at(2) is .Assign {
         p.take_operator()
         p.take()
         p.take()
@@ -81,19 +70,12 @@ pub fn Parser.long_expr(
 
 /// An operand that still belongs to the condition around it, if there is one.
 @overflow(wrap)
-pub fn Parser.inherit(
-    mut p: Parser,
-    within: Within,
-) -> Shape fails { SyntaxError } {
+pub fn Parser.inherit(mut p: Parser, within: Within) -> Shape fails { SyntaxError } {
     let condition = p.condition
     if !within.has_literals() && p.in_condition(0) {
         p.condition = p.depth + 1
     }
-    let shape = p.long_expr(if within is .Header {
-        .Condition
-    } else {
-        within
-    })?
+    let shape = p.long_expr(if within is .Header { .Condition } else { within })?
     p.condition = condition
     shape
 }
@@ -101,10 +83,7 @@ pub fn Parser.inherit(
 /// Operands joined by operators, `??` and a trailing `catch { .. }`. In a header, the chain leaves
 /// its group open for the body's `{`.
 @overflow(wrap)
-pub fn Parser.coalesced(
-    mut p: Parser,
-    within: Within,
-) -> Shape fails { SyntaxError } {
+pub fn Parser.coalesced(mut p: Parser, within: Within) -> Shape fails { SyntaxError } {
     let literals = within.has_literals()
     p.flush_gap()
     let op = p.slot()
@@ -168,10 +147,7 @@ pub fn Parser.coalesced(
 /// A line that starts with a tight `-` or a closure's `|` is a new statement.
 @inline(always)
 pub fn Parser.starts_statement(p: Parser, k: Kind) -> bool {
-    if !(k is .Minus | .Pipe | .OrOr)
-        || !p.on_new_line()
-        || !p.tokens[p.pos + 1].touches()
-    {
+    if !(k is .Minus | .Pipe | .OrOr) || !p.on_new_line() || !p.tokens[p.pos + 1].touches() {
         return false
     }
     k is .Minus || (k is .Pipe && p.pipe_opens_closure())
@@ -216,10 +192,7 @@ pub fn Parser.tests_pattern(p: Parser) -> bool {
 }
 
 /// Prefix operators and one operand with everything attached to it.
-pub fn Parser.operand(
-    mut p: Parser,
-    literals: bool,
-) -> Shape fails { SyntaxError } {
+pub fn Parser.operand(mut p: Parser, literals: bool) -> Shape fails { SyntaxError } {
     while p.kind() is .Minus | .Bang | .Tilde {
         p.take()
     }
@@ -231,10 +204,7 @@ pub fn Parser.operand(
 
 /// A value and its fields, calls, indexes, `?` and literal braces.
 @overflow(wrap)
-pub fn Parser.attached(
-    mut p: Parser,
-    literals: bool,
-) -> Shape fails { SyntaxError } {
+pub fn Parser.attached(mut p: Parser, literals: bool) -> Shape fails { SyntaxError } {
     p.flush_gap()
     let group = Group {
         op: p.slot()
@@ -274,10 +244,7 @@ pub fn Parser.attached(
                     let _ = p.slot()
                     mark.op = p.ops.len()
                 }
-                if shape is .Open | .Closure
-                    && p.quotes == 0
-                    && !p.tokens[p.pos].touches()
-                {
+                if shape is .Open | .Closure && p.quotes == 0 && !p.tokens[p.pos].touches() {
                     // In `try a is b .c()` the dot isn't part of the pattern.
                     p.gap = SPACE
                 }
@@ -359,10 +326,7 @@ pub fn Parser.attached(
             }
             .LBrace => {
                 let spliced = shape is .Open && p.quotes > 0
-                if p.on_new_line()
-                    || !(path || spliced)
-                    || !(literals || p.tests_literal())
-                {
+                if p.on_new_line() || !(path || spliced) || !(literals || p.tests_literal()) {
                     break
                 }
                 p.gap = SPACE
@@ -399,16 +363,11 @@ pub fn Parser.tests_literal(p: Parser) -> bool {
         return false
     }
     let after = p.tokens[p.pairs[p.pos].to_u64() + 1]
-    after.kind is .Is
-        && !starts_line(after)
-        && p.brace_shape(p.pos) is .Fields | .Names
+    after.kind is .Is && !starts_line(after) && p.brace_shape(p.pos) is .Fields | .Names
 }
 
 /// The value itself, without anything attached.
-pub fn Parser.primary(
-    mut p: Parser,
-    literals: bool,
-) -> Shape fails { SyntaxError } {
+pub fn Parser.primary(mut p: Parser, literals: bool) -> Shape fails { SyntaxError } {
     let k = p.kind()
     match k {
         .Word | .SelfValue | .SelfType => {
@@ -488,9 +447,7 @@ pub fn Parser.primary(
         }
         .Break | .Return => {
             p.take()
-            if !(
-                ends_expression(p.kind()) || p.on_new_line() || p.kind() is .End
-            ) {
+            if !(ends_expression(p.kind()) || p.on_new_line() || p.kind() is .End) {
                 p.gap = SPACE
                 let _ = p.inherit(if literals { .Value } else { .Condition })?
             }
@@ -511,11 +468,9 @@ pub fn Parser.primary(
 }
 
 /// `assert`, `fail`, `try` and the words that open a block, unless they only name something.
-pub fn Parser.expression_head(
-    mut p: Parser,
-    k: Kind,
-    literals: bool,
-) -> Option<Shape> fails { SyntaxError } {
+pub fn Parser.expression_head(mut p: Parser, k: Kind, literals: bool) -> Option<Shape>
+    fails { SyntaxError }
+{
     let next = p.kind_at(1)
     match k {
         .Assert => {
@@ -569,9 +524,7 @@ pub fn Parser.expression_head(
             {
                 return .None
             }
-            if next is .LParen
-                && !(p.tokens[p.pairs[p.pos + 1].to_u64() + 1].kind is .LBrace)
-            {
+            if next is .LParen && !(p.tokens[p.pairs[p.pos + 1].to_u64() + 1].kind is .LBrace) {
                 return .None
             }
             p.take()
@@ -613,10 +566,7 @@ pub fn Parser.expression_head(
 
 /// The operand of `try`: operators bind to it, `??` and `catch` don't.
 @overflow(wrap)
-pub fn Parser.coalesced_operand(
-    mut p: Parser,
-    literals: bool,
-) -> Shape fails { SyntaxError } {
+pub fn Parser.coalesced_operand(mut p: Parser, literals: bool) -> Shape fails { SyntaxError } {
     let shape = p.operand(literals)?
     loop {
         let k = p.kind()
@@ -666,17 +616,16 @@ pub fn Parser.head_takes_operand(p: Parser) -> bool {
         return p.kind_at(2) is .Arrow && !(p.kind() is .Assert)
     }
     if p.kind() is .Assert
-        && next.kind is .LBrace | .Pipe | .For | .While | .Move | .Return
-            | .Break | .Continue
+        && next.kind is .LBrace | .Pipe | .For | .While | .Move | .Return | .Break | .Continue
     {
         return false
     }
     next.kind.is_name()
-        || next.kind is .Number | .Text | .Bytes | .CText | .Char | .Minus
-            | .Bang | .Tilde | .LParen
+        || next.kind is .Number | .Text | .Bytes | .CText | .Char | .Minus | .Bang | .Tilde
+            | .LParen
         || next.kind is .LBracket | .LBrace | .Dollar | .Pipe
-        || next.kind is .SelfValue | .SelfType | .True | .False | .If | .Match
-            | .Loop | .For | .While | .Move | .Return | .Break | .Continue
+        || next.kind is .SelfValue | .SelfType | .True | .False | .If | .Match | .Loop | .For
+            | .While | .Move | .Return | .Break | .Continue
 }
 
 @overflow(wrap)
@@ -702,10 +651,7 @@ pub fn Parser.call(mut p: Parser, literals: bool) fails { SyntaxError } {
             p.block(.Inline)?
         }
         p.body_width = width + 2
-    } else if p.kind() is .Pipe
-        && (literals || p.in_condition(0))
-        && p.typed_pipe_follows()
-    {
+    } else if p.kind() is .Pipe && (literals || p.in_condition(0)) && p.typed_pipe_follows() {
         p.gap = SPACE
         let _ = p.pipe_closure(literals)?
     }
@@ -770,9 +716,7 @@ pub fn Parser.call_args(mut p: Parser) fails { SyntaxError } {
         hug = breaks == g.breaks && !commented && can_hug
         // A literal among other arguments only hugs when it has to break anyway.
         late = shape is .Body && count > 1 && p.breaks == breaks
-        p.ops[g.op + 1] = OP_SHIFT
-            | INDENT_ITEMS
-            | (p.width - width) << LAST_SHIFT
+        p.ops[g.op + 1] = OP_SHIFT | INDENT_ITEMS | (p.width - width) << LAST_SHIFT
         hug_width = p.body_width
         p.item_end(.RParen, false)?
     }
@@ -864,9 +808,7 @@ pub fn Parser.parens(mut p: Parser) fails { SyntaxError } {
         p.ops.push(OP_SHIFT | DEDENT_ITEMS)
         p.gap_before_close(SOFT)
         p.take()
-        if shape is .Body | .Call | .Closure
-            && p.tokens[p.pos - 1].flags & HAS_COMMENT == 0
-        {
+        if shape is .Body | .Call | .Closure && p.tokens[p.pos - 1].flags & HAS_COMMENT == 0 {
             p.close_with(g, 0, GROUP_HUG, hug_width - g.width)
         } else {
             p.close_with(g, 0, 0, 0)
@@ -947,9 +889,7 @@ pub fn Parser.only_numbers(p: Parser, end: u64) -> bool {
     let i = p.pos
     while i < end {
         let t = p.tokens[i]
-        if !(t.kind is .Number | .Comma | .Minus | .Char)
-            || t.flags & HAS_COMMENT != 0
-        {
+        if !(t.kind is .Number | .Comma | .Minus | .Char) || t.flags & HAS_COMMENT != 0 {
             return false
         }
         if t.kind is .Number | .Char {

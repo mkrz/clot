@@ -67,10 +67,7 @@ pub fn Parser.block(mut p: Parser, style: BlockStyle) fails { SyntaxError } {
 
 /// The statements after a `{` or a closure's `=>`, and the `}`.
 @overflow(wrap)
-pub fn Parser.block_rest(
-    mut p: Parser,
-    style: BlockStyle,
-) fails { SyntaxError } {
+pub fn Parser.block_rest(mut p: Parser, style: BlockStyle) fails { SyntaxError } {
     p.enter()?
     p.nesting += 1
     defer { p.nesting -= 1 }
@@ -89,11 +86,7 @@ pub fn Parser.block_rest(
         p.leave()
         return
     }
-    let group: Option<Group> = if style is .Inline | .Function {
-        .Some(p.open())
-    } else {
-        .None
-    }
+    let group: Option<Group> = if style is .Inline | .Function { .Some(p.open()) } else { .None }
     p.ops.push(OP_SHIFT | INDENT)
     p.gap = SOFT_SPACE
     if p.kind() is .Let | .Match | .For | .While | .Loop | .Defer | .Errdefer {
@@ -168,8 +161,7 @@ pub fn Parser.one_statement(mut p: Parser) fails { SyntaxError } {
 /// Whether `defer` at the cursor starts a statement and isn't a name.
 pub fn Parser.defers(p: Parser) -> bool {
     let next = p.tokens[p.pos + 1]
-    !starts_line(next)
-        && !(next.kind is .Assign | .Dot | .Colon | .RBrace | .Semi)
+    !starts_line(next) && !(next.kind is .Assign | .Dot | .Colon | .RBrace | .Semi)
 }
 
 /// `let name: T = value` or `let pattern = value else { .. }`.
@@ -208,11 +200,7 @@ pub fn Parser.if_chain(mut p: Parser) fails { SyntaxError } {
     let group = p.open()
     let head: u64 = 0
     loop {
-        let line: Option<Stretch> = if style is .Open {
-            .Some(p.begin())
-        } else {
-            .None
-        }
+        let line: Option<Stretch> = if style is .Open { .Some(p.begin()) } else { .None }
         p.take_then_space()
         let condition = p.condition
         p.condition = p.depth + 1
@@ -454,10 +442,7 @@ pub fn Parser.closure_param(mut p: Parser) fails { SyntaxError } {
 }
 
 /// The older `|a, b| body`.
-pub fn Parser.pipe_closure(
-    mut p: Parser,
-    literals: bool,
-) -> Shape fails { SyntaxError } {
+pub fn Parser.pipe_closure(mut p: Parser, literals: bool) -> Shape fails { SyntaxError } {
     if p.kind() is .OrOr {
         p.take()
     } else {

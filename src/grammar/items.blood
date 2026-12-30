@@ -186,10 +186,7 @@ pub fn Parser.generics(mut p: Parser) fails { SyntaxError } {
 }
 
 /// A body that always opens.
-pub fn Parser.open_body(
-    mut p: Parser,
-    what: str,
-) -> bool fails { SyntaxError } {
+pub fn Parser.open_body(mut p: Parser, what: str) -> bool fails { SyntaxError } {
     p.gap = SPACE
     if !(p.kind() is .LBrace) {
         fail p.expected(what)
@@ -234,9 +231,7 @@ pub fn Parser.line_field_end(mut p: Parser) fails { SyntaxError } {
 /// the first line break decides: without it, the body stays on the line if it fits.
 @overflow(wrap)
 pub fn Parser.starts_inline(p: Parser) -> bool {
-    p.kind() is .LBrace
-        && !(p.kind_at(1) is .RBrace)
-        && !starts_line(p.tokens[p.pos + 1])
+    p.kind() is .LBrace && !(p.kind_at(1) is .RBrace) && !starts_line(p.tokens[p.pos + 1])
 }
 
 pub fn Parser.fields(mut p: Parser) fails { SyntaxError } {
@@ -539,8 +534,7 @@ pub fn Parser.function(mut p: Parser, owner: Owner) fails { SyntaxError } {
         }
     }
     let width = p.width
-    let clauses: Option<Group> = if p.kind() is .Needs | .Fails | .Requires
-        | .Ensures {
+    let clauses: Option<Group> = if p.kind() is .Needs | .Fails | .Requires | .Ensures {
         .Some(p.open_clauses())
     } else {
         .None

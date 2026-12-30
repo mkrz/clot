@@ -24,11 +24,7 @@ priv fn formatted(source: str, style: Style) -> str fails { SyntaxError } {
     let bytes = std.bytes.Bytes.new()
     bytes.push_str(source)
     let changed = slow.format(mut bytes, style, false)?
-    assert (if changed {
-        std.text.from_utf8_lossy(slow.result())
-    } else {
-        source.clone()
-    })
+    assert (if changed { std.text.from_utf8_lossy(slow.result()) } else { source.clone() })
         == result
     result
 }
@@ -40,9 +36,7 @@ priv fn assert_becomes(source: str, wanted: str) fails { SyntaxError } {
 }
 
 /// Code that already has the style.
-priv fn assert_stays(source: str) fails { SyntaxError } {
-    assert_becomes(source, source)?
-}
+priv fn assert_stays(source: str) fails { SyntaxError } { assert_becomes(source, source)? }
 
 test "statements get lines of their own and lose their semicolons" {
     assert_becomes("fn f() { let a = 1; g(a); a }", """
@@ -153,8 +147,7 @@ test "a clause list breaks only if its own line is too long" {
     assert formatted(
         "fn main() -> u8 needs { std.sys.Fs, std.sys.Net, std.sys.Unix } { 0 }",
         Style { line_width: 40 },
-    )?
-        == """
+    )? == """
         fn main() -> u8
             needs {
                 std.sys.Fs
@@ -234,9 +227,7 @@ test "an operator stays behind the bracket its left side ends in" {
 }
 
 test "a block or list behind an operator opens there and isn't indented twice" {
-    assert_becomes(
-        "fn f() { let a = saved.lookup(number) ?? { let b = 1; b } }",
-        """
+    assert_becomes("fn f() { let a = saved.lookup(number) ?? { let b = 1; b } }", """
         fn f() {
             let a = saved.lookup(number) ?? {
                 let b = 1
@@ -244,8 +235,7 @@ test "a block or list behind an operator opens there and isn't indented twice" {
             }
         }
 
-        """,
-    )?
+        """)?
     // What fits on the next line as a whole goes there.
     assert_becomes(
         "fn f() { assert outcomes_of_the_first_run == [.Done, .Refused, .Done, .Refused, .Done] }",
@@ -357,9 +347,7 @@ test "a last argument that has to break hugs the call" {
 }
 
 test "match arms get a line each and long guards their own" {
-    assert_becomes(
-        "fn f() { match x { .A => 1, .B(n) if n > 2 => { g(); 2 }, _ => 3 } }",
-        """
+    assert_becomes("fn f() { match x { .A => 1, .B(n) if n > 2 => { g(); 2 }, _ => 3 } }", """
         fn f() {
             match x {
                 .A => 1
@@ -371,8 +359,7 @@ test "match arms get a line each and long guards their own" {
             }
         }
 
-        """,
-    )?
+        """)?
 }
 
 test "numbers fill their lines" {
@@ -420,16 +407,11 @@ test "a trailing comma or semicolon that means something stays" {
 
 test "a pattern keeps the comma between a number and its rest" {
     let long = "fn f() { match x { Some.Very.Long.Path.To.A.Variant { first_field, second: 1, .. } => value_of(it) } }"
-    assert formatted(
-        long,
-        Style { line_width: 60 },
-    )?.contains("second: 1,\n            ..")
+    assert formatted(long, Style { line_width: 60 })?.contains("second: 1,\n            ..")
 }
 
 test "type arguments and comparisons keep their own spacing" {
-    assert_becomes(
-        "fn f(){let a=Vec.new < Vec<u64>>();let b=a<c;let d=x>>2;let e=x>=y}",
-        """
+    assert_becomes("fn f(){let a=Vec.new < Vec<u64>>();let b=a<c;let d=x>>2;let e=x>=y}", """
         fn f() {
             let a = Vec.new<Vec<u64>>()
             let b = a < c
@@ -437,8 +419,7 @@ test "type arguments and comparisons keep their own spacing" {
             let e = x >= y
         }
 
-        """,
-    )?
+        """)?
 }
 
 test "separators stay where the next line would join in" {
@@ -690,9 +671,7 @@ test "strings and comments are never touched" {
 }
 
 test "quotes with splices keep their dollars" {
-    assert_becomes(
-        "fn d() -> Quote { quote { $$name { ..$$body }; f($$(a+1), ..$$rest) } }",
-        """
+    assert_becomes("fn d() -> Quote { quote { $$name { ..$$body }; f($$(a+1), ..$$rest) } }", """
         fn d() -> Quote {
             quote {
                 $$name { ..$$body }
@@ -700,8 +679,7 @@ test "quotes with splices keep their dollars" {
             }
         }
 
-        """,
-    )?
+        """)?
 }
 
 test "a manifest is one value" {
@@ -713,10 +691,8 @@ test "a manifest is one value" {
 
 test "width, indent and tabs follow the style" {
     let source = "fn f() { let a = 1; a }"
-    assert formatted(source, Style { indent_width: 2 })?
-        == "fn f() {\n  let a = 1\n  a\n}\n"
-    assert formatted(source, Style { use_tabs: true })?
-        == "fn f() {\n\tlet a = 1\n\ta\n}\n"
+    assert formatted(source, Style { indent_width: 2 })? == "fn f() {\n  let a = 1\n  a\n}\n"
+    assert formatted(source, Style { use_tabs: true })? == "fn f() {\n\tlet a = 1\n\ta\n}\n"
     assert formatted("fn f() { g(aaaa, bbbb) }", Style { line_width: 16 })?
         == "fn f() {\n    g(\n        aaaa,\n        bbbb,\n    )\n}\n"
 }
@@ -727,8 +703,7 @@ test "line ends follow the style" {
     let crlf = Style { crlf: true }
     assert formatted("fn f() {\n    a()\n    b()\n}\n", crlf)?
         == "fn f() {\r\n    a()\r\n    b()\r\n}\r\n"
-    assert formatted("fn f() { a() }\n", Style { final_newline: false })?
-        == "fn f() { a() }"
+    assert formatted("fn f() { a() }\n", Style { final_newline: false })? == "fn f() { a() }"
 }
 
 test "an empty file stays empty" {
@@ -745,10 +720,8 @@ priv fn refusal(source: str) -> str {
 test "broken code is refused with its place" {
     assert refusal("fn f( {") == "6: this bracket is never closed"
     assert refusal("fn f() }") == "7: this bracket closes nothing"
-    assert refusal("fn f() { let a = \"x }")
-        == "17: this string is never closed"
-    assert refusal("fn f() { a b }")
-        == "11: expected a new line or `;`, but something else is here"
+    assert refusal("fn f() { let a = \"x }") == "17: this string is never closed"
+    assert refusal("fn f() { a b }") == "11: expected a new line or `;`, but something else is here"
     assert refusal("fn f() { a + }").starts_with("13: expected a value after the operator")
     assert refusal("let a = 1").starts_with("0: no item starts like this")
     assert refusal("fn f() { # }").contains("starts no Blood token")

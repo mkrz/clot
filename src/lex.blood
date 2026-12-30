@@ -234,10 +234,7 @@ priv fn word_run(src: [u8], at: u64) -> u64 {
     loop {
         let v = std.simd.u8x16.load(src, end)
         let lower = v | std.simd.u8x16.splat(0x20)
-        let letter = std.simd.u8x16.wrapping_sub(
-            lower,
-            std.simd.u8x16.splat('a'),
-        )
+        let letter = std.simd.u8x16.wrapping_sub(lower, std.simd.u8x16.splat('a'))
             < std.simd.u8x16.splat(26)
         let digit = std.simd.u8x16.wrapping_sub(v, std.simd.u8x16.splat('0'))
             < std.simd.u8x16.splat(10)
@@ -294,10 +291,7 @@ priv fn same_tail(src: [u8], at: u64, len: u64, kind: Kind) -> bool {
 
 @inline(always)
 priv fn is_word_byte(b: u8) -> bool {
-    (b >= 'a' && b <= 'z')
-        || (b >= 'A' && b <= 'Z')
-        || (b >= '0' && b <= '9')
-        || b == '_'
+    (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '_'
 }
 
 @inline(always)
@@ -313,11 +307,7 @@ priv fn wrong(at: u64, reason: str) -> SyntaxError {
 priv fn number_end(src: [u8], at: u64, after_dot: bool) -> u64 {
     let end = at + word_run(src, at)
     if src[at] == '0'
-        && (
-            src[at + 1] | 0x20 == 'x'
-                || src[at + 1] | 0x20 == 'b'
-                || src[at + 1] | 0x20 == 'o'
-        )
+        && (src[at + 1] | 0x20 == 'x' || src[at + 1] | 0x20 == 'b' || src[at + 1] | 0x20 == 'o')
     {
         return end
     }
@@ -406,11 +396,7 @@ priv fn plain_end(src: [u8], at: u64, n: u64) -> u64 fails { SyntaxError } {
 priv fn text_end(src: [u8], at: u64, n: u64) -> u64 fails { SyntaxError } {
     let i = at + 1
     loop {
-        i = if i < n {
-            std.bytes.find_byte3(src, i, n, '"', '\\', '$')
-        } else {
-            n
-        }
+        i = if i < n { std.bytes.find_byte3(src, i, n, '"', '\\', '$') } else { n }
         if i >= n {
             fail wrong(at, "this string is never closed")
         }
@@ -440,11 +426,7 @@ priv fn dollar_alone(src: [u8], at: u64) -> u64 {
 priv fn block_end(src: [u8], at: u64, n: u64) -> u64 fails { SyntaxError } {
     let i = at + 3
     loop {
-        i = if i < n {
-            std.bytes.find_byte3(src, i, n, '"', '\\', '$')
-        } else {
-            n
-        }
+        i = if i < n { std.bytes.find_byte3(src, i, n, '"', '\\', '$') } else { n }
         if i >= n {
             fail wrong(at, "this block string is never closed")
         }
@@ -627,10 +609,7 @@ priv fn unknown_byte(src: [u8], at: u64) -> SyntaxError {
         return wrong(at, "only strings and comments may hold non-ASCII text")
     }
     if src[at] == '#' {
-        return wrong(
-            at,
-            "`#` starts no Blood token; attributes are written `@name`",
-        )
+        return wrong(at, "`#` starts no Blood token; attributes are written `@name`")
     }
     wrong(at, "this character starts no Blood token")
 }
@@ -663,12 +642,9 @@ priv fn half_block(src: [u8], at: u64) -> HalfBlock {
     let lower = v | std.simd.u8x32.splat(0x20)
     let letter = std.simd.u8x32.wrapping_sub(lower, std.simd.u8x32.splat('a'))
         < std.simd.u8x32.splat(26)
-    let digit = std.simd.u8x32.wrapping_sub(v, std.simd.u8x32.splat('0'))
-        < std.simd.u8x32.splat(10)
+    let digit = std.simd.u8x32.wrapping_sub(v, std.simd.u8x32.splat('0')) < std.simd.u8x32.splat(10)
     HalfBlock {
-        word: std.simd.boolx32.bitmask(
-            letter | digit | (v == std.simd.u8x32.splat('_')),
-        )
+        word: std.simd.boolx32.bitmask(letter | digit | (v == std.simd.u8x32.splat('_')))
         blank: std.simd.boolx32.bitmask(v <= std.simd.u8x32.splat(' '))
         line: std.simd.boolx32.bitmask(v == std.simd.u8x32.splat('\n'))
         control: std.simd.boolx32.bitmask(v < std.simd.u8x32.splat(' '))
@@ -760,19 +736,13 @@ priv const GAPS: [u8; 16] = [
 @inline(always)
 @overflow(wrap)
 priv fn plain_gap(size: u64, lines: u64) -> u8 {
-    GAPS[(if lines < 3 { lines } else { 3 }) * 4
-        + (if size < 3 { size } else { 3 })]
+    GAPS[(if lines < 3 { lines } else { 3 }) * 4 + (if size < 3 { size } else { 3 })]
 }
 
 /// Like `plain_gap` for a file with other blanks or bytes that don't belong there.
 @inline(never)
 @overflow(wrap)
-priv fn mixed_gap(
-    src: [u8],
-    lo: u64,
-    hi: u64,
-    mut out: Lexed,
-) -> u8 fails { SyntaxError } {
+priv fn mixed_gap(src: [u8], lo: u64, hi: u64, mut out: Lexed) -> u8 fails { SyntaxError } {
     if hi == lo || (hi == lo + 1 && src[lo] == ' ') {
         return plain_gap(hi - lo, 0)
     }
@@ -809,11 +779,7 @@ pub fn lex(src: [u8], n: u64, mut out: Lexed) fails { SyntaxError } {
         out.open = Vec.filled(MAX_BRACKETS + 2, 0)
     }
     // The end of the last token or comment, and what follows it so far.
-    let end: u64 = if src[0] == 0xEF && src[1] == 0xBB && src[2] == 0xBF {
-        3
-    } else {
-        0
-    }
+    let end: u64 = if src[0] == 0xEF && src[1] == 0xBB && src[2] == 0xBF { 3 } else { 0 }
     let flags: u8 = 0
     out.start = end
     if src[end] == '#' && src[end + 1] == '!' {
@@ -881,19 +847,14 @@ pub fn lex(src: [u8], n: u64, mut out: Lexed) fails { SyntaxError } {
         let closing: u64 = (head >> 6).to_u64()
         let opener = out.open[depth * closing].to_u64()
         out.pairs[opener] = index.to_u32()
-        if closing != 0
-            && (depth == 0 || !closes(src[tokens[opener].lo.to_u64()], b))
-        {
+        if closing != 0 && (depth == 0 || !closes(src[tokens[opener].lo.to_u64()], b)) {
             unbalanced = true
         }
-        depth = depth
-            + ((head >> 5) & 1).to_u64()
-            - (if depth == 0 { 0 } else { closing })
+        depth = depth + ((head >> 5) & 1).to_u64() - (if depth == 0 { 0 } else { closing })
         if depth == MAX_BRACKETS {
             fail wrong(lo, "this code is nested too deeply")
         }
-        if head & TAILS[src[end].to_u64()] != 0
-            && (head != NEEDS_QUOTE || size == 1)
+        if head & TAILS[src[end].to_u64()] != 0 && (head != NEEDS_QUOTE || size == 1)
             || size > 8 && kind != .Word && kind != .Number
         {
             let look = look_closer(src, lo, n, size, kind, tokens)?
@@ -914,8 +875,7 @@ pub fn lex(src: [u8], n: u64, mut out: Lexed) fails { SyntaxError } {
             }
             kind = look.kind
             if look.quoted {
-                flags = flags & HAS_COMMENT
-                    | note_odd(src, lo, end, mut out.odd)
+                flags = flags & HAS_COMMENT | note_odd(src, lo, end, mut out.odd)
             }
         }
         tokens.push(Token {
@@ -1007,14 +967,9 @@ priv struct Look {
 /// point, operators of several characters and long fixed words.
 @inline(never)
 @overflow(wrap)
-priv fn look_closer(
-    src: [u8],
-    lo: u64,
-    n: u64,
-    size: u64,
-    kind: Kind,
-    tokens: [Token],
-) -> Look fails { SyntaxError } {
+priv fn look_closer(src: [u8], lo: u64, n: u64, size: u64, kind: Kind, tokens: [Token]) -> Look
+    fails { SyntaxError }
+{
     let b = src[lo]
     let end = lo + size
     if b == '"' && src[end] != '"' {
@@ -1035,8 +990,7 @@ priv fn look_closer(
         return Look { kind: .End, end: line_end(src, lo, n), comment: true }
     }
     if is_digit(b) {
-        let after_dot = tokens.len() > 0
-            && tokens[tokens.len() - 1].kind is .Dot
+        let after_dot = tokens.len() > 0 && tokens[tokens.len() - 1].kind is .Dot
         return Look { kind: .Number, end: number_end(src, lo, after_dot) }
     }
     if size > 8 {

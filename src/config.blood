@@ -49,11 +49,7 @@ priv fn ConfigReader.wrong(r: ConfigReader, reason: str) -> ConfigError {
     }
 }
 
-priv fn ConfigReader.expect(
-    mut r: ConfigReader,
-    kind: Kind,
-    name: str,
-) fails { ConfigError } {
+priv fn ConfigReader.expect(mut r: ConfigReader, kind: Kind, name: str) fails { ConfigError } {
     if r.tokens[r.at].kind != kind {
         fail r.wrong("expected $name")
     }
@@ -77,10 +73,7 @@ priv fn ConfigReader.read(mut r: ConfigReader) -> Config fails { ConfigError } {
 }
 
 /// A comma, a new line or the closing bracket.
-priv fn ConfigReader.separator(
-    mut r: ConfigReader,
-    close: Kind,
-) fails { ConfigError } {
+priv fn ConfigReader.separator(mut r: ConfigReader, close: Kind) fails { ConfigError } {
     let t = r.tokens[r.at]
     if t.kind is .Comma {
         r.at += 1
@@ -89,10 +82,7 @@ priv fn ConfigReader.separator(
     }
 }
 
-priv fn ConfigReader.setting(
-    mut r: ConfigReader,
-    mut config: Config,
-) fails { ConfigError } {
+priv fn ConfigReader.setting(mut r: ConfigReader, mut config: Config) fails { ConfigError } {
     let name = r.word()
     let name_at = r.at
     r.at += 1
@@ -123,9 +113,7 @@ priv fn ConfigReader.setting(
                     fail r.wrong("expected a pattern in plain quotes")
                 }
                 r.at += 1
-                config.ignore.push(walk.Glob.parse(
-                    text[1..text.len() - 1].clone(),
-                ))
+                config.ignore.push(walk.Glob.parse(text[1..text.len() - 1].clone()))
                 r.separator(.RBracket)?
             }
             r.at += 1
@@ -137,13 +125,8 @@ priv fn ConfigReader.setting(
     }
 }
 
-priv fn ConfigReader.number(
-    mut r: ConfigReader,
-    low: u64,
-    high: u64,
-) -> u64 fails { ConfigError } {
-    let n = std.num.parse_u64(r.word())
-        ?? fail r.wrong("expected a number from $low to $high")
+priv fn ConfigReader.number(mut r: ConfigReader, low: u64, high: u64) -> u64 fails { ConfigError } {
+    let n = std.num.parse_u64(r.word()) ?? fail r.wrong("expected a number from $low to $high")
     if n < low || n > high {
         fail r.wrong("expected a number from $low to $high")
     }
@@ -246,6 +229,4 @@ pub fn package_reads_its_folder(manifest: str) -> bool {
     true
 }
 
-priv fn text_of(text: str, t: Token) -> str {
-    text[t.lo.to_u64()..t.hi.to_u64()].clone()
-}
+priv fn text_of(text: str, t: Token) -> str { text[t.lo.to_u64()..t.hi.to_u64()].clone() }

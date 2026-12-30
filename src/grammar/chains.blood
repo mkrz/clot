@@ -107,9 +107,7 @@ pub fn Parser.mark_operator(mut p: Parser, level: u64) {
 
 /// Lets a taken token start a line when its group breaks.
 @inline(always)
-priv fn soften(mut ops: Vec<u64>, op: u64, gap: u64) {
-    ops[op] = (ops[op] & ~GAP_MASK) | gap
-}
+priv fn soften(mut ops: Vec<u64>, op: u64, gap: u64) { ops[op] = (ops[op] & ~GAP_MASK) | gap }
 
 /// Whether the source's line break or a comment before the operator has to stay.
 @inline(always)
@@ -217,8 +215,7 @@ pub fn Parser.finish_hug(mut p: Parser, start: ChainStart, left: Shape) {
     p.ops[m.op - 1] = OP_SHIFT | INDENT_ITEMS
     p.ops.push(OP_SHIFT | DEDENT_ITEMS)
     // A chain of calls that broke at its dots ends in no bracket of its own line.
-    let closes = left is .Call | .Body | .Closure
-        && p.ops[m.op - 2] != OP_SHIFT | CLOSE | DEDENT
+    let closes = left is .Call | .Body | .Closure && p.ops[m.op - 2] != OP_SHIFT | CLOSE | DEDENT
     let left_width = if !closes {
         0
     } else if m.breaks != start.group.breaks {
@@ -227,9 +224,7 @@ pub fn Parser.finish_hug(mut p: Parser, start: ChainStart, left: Shape) {
         std.num.min(m.width - start.group.width, FLAT_MAX)
     }
     let right_width = std.num.min(p.width - m.width, FLAT_MAX)
-    p.ops[start.slot] = OP_NONE
-        | right_width << RIGHT_SHIFT
-        | left_width << LEFT_SHIFT
+    p.ops[start.slot] = OP_NONE | right_width << RIGHT_SHIFT | left_width << LEFT_SHIFT
     let late = if p.breaks == m.breaks { GROUP_HUG_LATE } else { 0 }
     let head = p.body_width - start.group.width
     p.close_with(start.group, 0, GROUP_HUG | GROUP_CHAIN | late, head)
@@ -275,23 +270,14 @@ pub fn Parser.finish_operand(
     }
     let flat = end_width - width
     p.ops[slot] = OP_OPEN
-        | (if breaks != end_breaks || flat > FLAT_MAX {
-            GROUP_HARD
-        } else {
-            flat << FLAT_SHIFT
-        })
+        | (if breaks != end_breaks || flat > FLAT_MAX { GROUP_HARD } else { flat << FLAT_SHIFT })
     DEDENT | CLOSE
 }
 
 /// Breaks before every `.call()` of a chain with three calls or more, except the first one after
 /// a plain path.
 @overflow(wrap)
-pub fn Parser.finish_calls(
-    mut p: Parser,
-    g: Group,
-    from: u64,
-    plain_head: bool,
-) {
+pub fn Parser.finish_calls(mut p: Parser, g: Group, from: u64, plain_head: bool) {
     let end = p.dots.len()
     if end - from >= 3 {
         let first = if plain_head { from + 1 } else { from }

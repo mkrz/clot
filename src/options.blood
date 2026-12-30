@@ -83,10 +83,7 @@ pub fn Options.parse(args: [str]) -> Options fails { UsageError } {
             _ => {
                 let equals = arg.find("=") ?? 0
                 if arg.starts_with("--") && equals > 0 {
-                    options.set(
-                        arg[..equals].clone(),
-                        arg[equals + 1..].clone(),
-                    )?
+                    options.set(arg[..equals].clone(), arg[equals + 1..].clone())?
                 } else if arg.starts_with("-") {
                     fail UsageError {
                         reason: "unknown option $arg; try clot --help"
@@ -107,11 +104,7 @@ pub fn Options.parse(args: [str]) -> Options fails { UsageError } {
     options
 }
 
-priv fn Options.set(
-    mut options: Options,
-    name: str,
-    value: str,
-) fails { UsageError } {
+priv fn Options.set(mut options: Options, name: str, value: str) fails { UsageError } {
     match name {
         "--config" => options.config = value.clone()
         "--threads" => {

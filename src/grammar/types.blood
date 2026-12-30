@@ -19,11 +19,7 @@ pub fn Parser.enter(mut p: Parser) fails { SyntaxError } {
 pub fn Parser.leave(mut p: Parser) { p.depth -= 1 }
 
 @inline(always)
-pub fn Parser.expect(
-    mut p: Parser,
-    kind: Kind,
-    name: str,
-) fails { SyntaxError } {
+pub fn Parser.expect(mut p: Parser, kind: Kind, name: str) fails { SyntaxError } {
     if p.kind() != kind {
         fail p.expected(name)
     }
@@ -32,11 +28,7 @@ pub fn Parser.expect(
 
 @cold
 pub fn Parser.expected(p: Parser, name: str) -> SyntaxError {
-    let found = if p.kind() is .End {
-        "the file ends here"
-    } else {
-        "something else is here"
-    }
+    let found = if p.kind() is .End { "the file ends here" } else { "something else is here" }
     SyntaxError { at: p.tokens[p.pos].lo, reason: "expected $name, but $found" }
 }
 
@@ -139,14 +131,12 @@ pub fn Parser.view_opens_type(p: Parser) -> bool { view_opens(p.tokens, p.pos) }
 priv fn view_opens(tokens: [Token], at: u64) -> bool {
     let next = tokens[at + 1]
     if starts_line(next)
-        || next.kind is .From | .Needs | .Fails | .Where | .In | .Is | .As
-            | .Catch
+        || next.kind is .From | .Needs | .Fails | .Where | .In | .Is | .As | .Catch
     {
         return false
     }
     next.kind.is_name()
-        || next.kind is .SelfType | .Fn | .LParen | .LBracket | .Pipe | .OrOr
-            | .Dollar
+        || next.kind is .SelfType | .Fn | .LParen | .LBracket | .Pipe | .OrOr | .Dollar
 }
 
 pub fn Parser.type_path(mut p: Parser) fails { SyntaxError } {
@@ -164,16 +154,10 @@ pub fn Parser.type_path(mut p: Parser) fails { SyntaxError } {
 }
 
 /// `<A, B>` after a name.
-pub fn Parser.type_args(mut p: Parser) fails { SyntaxError } {
-    p.type_list(.Lt, .Gt)?
-}
+pub fn Parser.type_args(mut p: Parser) fails { SyntaxError } { p.type_list(.Lt, .Gt)? }
 
 /// A bracketed list of types with optional `mut`, `move` or a number (`simd<u8, 16>`).
-pub fn Parser.type_list(
-    mut p: Parser,
-    open: Kind,
-    close: Kind,
-) fails { SyntaxError } {
+pub fn Parser.type_list(mut p: Parser, open: Kind, close: Kind) fails { SyntaxError } {
     p.expect(open, "a list of types")?
     while p.kind() != close {
         if p.kind() is .Mut | .Move {
@@ -329,11 +313,7 @@ priv fn skip_type(tokens: [Token], pairs: [u32], at: u64, depth: u64) -> u64 {
             }
             i = end + 1
         }
-        .Dollar => i = if tokens[i + 1].kind is .LParen {
-            pairs[i + 1].to_u64() + 1
-        } else {
-            i + 2
-        }
+        .Dollar => i = if tokens[i + 1].kind is .LParen { pairs[i + 1].to_u64() + 1 } else { i + 2 }
         .SelfType => i += 1
         _ => {
             if tokens[i].kind is .Dyn && tokens[i + 1].kind.is_name() {
@@ -374,12 +354,7 @@ priv fn skip_type(tokens: [Token], pairs: [u32], at: u64, depth: u64) -> u64 {
 
 /// The index after the `>` that closes the `<` at `at`, or 0.
 @overflow(wrap)
-priv fn skip_type_args(
-    tokens: [Token],
-    pairs: [u32],
-    at: u64,
-    depth: u64,
-) -> u64 {
+priv fn skip_type_args(tokens: [Token], pairs: [u32], at: u64, depth: u64) -> u64 {
     let i = at + 1
     loop {
         // Only `simd<u8, 16>` has a number among its types, always as the last one. In
@@ -418,8 +393,7 @@ pub fn Parser.type_args_follow(p: Parser) -> bool {
         return false
     }
     let end = skip_type_args(p.tokens, p.pairs, p.pos, 0)
-    end != 0
-        && (follows_type_args(p.tokens[end].kind) || starts_line(p.tokens[end]))
+    end != 0 && (follows_type_args(p.tokens[end].kind) || starts_line(p.tokens[end]))
 }
 
 /// Whether the `<` at the cursor, which starts a line, would open type arguments if it didn't.
@@ -432,6 +406,5 @@ pub fn Parser.joins_as_type_args(p: Parser) -> bool {
 
 @inline(always)
 priv fn follows_type_args(k: Kind) -> bool {
-    k is .LParen | .LBrace | .Dot | .RParen | .RBracket | .RBrace | .Comma
-        | .Semi | .End
+    k is .LParen | .LBrace | .Dot | .RParen | .RBracket | .RBrace | .Comma | .Semi | .End
 }

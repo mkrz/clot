@@ -69,12 +69,8 @@ fn both(
             at += 1
         }
         let from = if at > 60 { at - 60 } else { 0 }
-        let one = std.text.from_utf8_lossy(
-            a.view_of()[from..std.num.min(at + 60, a.len())],
-        )
-        let other = std.text.from_utf8_lossy(
-            b.view_of()[from..std.num.min(at + 60, b.len())],
-        )
+        let one = std.text.from_utf8_lossy(a.view_of()[from..std.num.min(at + 60, a.len())])
+        let other = std.text.from_utf8_lossy(b.view_of()[from..std.num.min(at + 60, b.len())])
         fail Disagree {
             why: "the scanner changes the result\n--- with\n$one\n--- without\n$other"
         }
@@ -82,11 +78,9 @@ fn both(
     a
 }
 
-fn once(
-    mut f: clot.Formatter,
-    source: std.bytes.Bytes,
-    style: clot.Style,
-) -> std.bytes.Bytes fails { Disagree } {
+fn once(mut f: clot.Formatter, source: std.bytes.Bytes, style: clot.Style) -> std.bytes.Bytes
+    fails { Disagree }
+{
     let copy = source.clone()
     let changed = f.format(mut copy, style, false) catch {
         clot.SyntaxError { at, reason } => fail Disagree { why: "$at: $reason" }

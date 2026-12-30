@@ -131,9 +131,7 @@ priv fn random_line(
         for k in kinds {
             let step = steps[at * KIND_COUNT + k.index()]
             let closes_soon = count > 6 && stack.len() > 0
-            if step != 0
-                && (!closes_soon || step & POP != 0 || draw(mut seed, 4) == 0)
-            {
+            if step != 0 && (!closes_soon || step & POP != 0 || draw(mut seed, 4) == 0) {
                 choices.push(k)
             }
         }
@@ -150,17 +148,9 @@ priv fn random_line(
         }
         line.push(sample(kind))
         if step & PUSH != 0 {
-            stack.push(if kind is .Lt {
-                resumes[at] >> 16
-            } else {
-                resumes[at] & 0xFFFF
-            })
+            stack.push(if kind is .Lt { resumes[at] >> 16 } else { resumes[at] & 0xFFFF })
         }
-        at = if step & POP != 0 {
-            (stack.pop() ?? 0).to_u64()
-        } else {
-            (step & NEXT_MASK).to_u64()
-        }
+        at = if step & POP != 0 { (stack.pop() ?? 0).to_u64() } else { (step & NEXT_MASK).to_u64() }
         if stack.is_empty() && count > 2 && draw(mut seed, 3) == 0 {
             break
         }

@@ -241,9 +241,7 @@ pub fn Parser.kind_at(p: Parser, ahead: u64) -> Kind {
 pub fn Parser.on_new_line(p: Parser) -> bool { starts_line(p.tokens[p.pos]) }
 
 @inline(always)
-priv fn starts_line(t: Token) -> bool {
-    t.gap > GAP_BLANKS || t.flags & HAS_COMMENT != 0
-}
+priv fn starts_line(t: Token) -> bool { t.gap > GAP_BLANKS || t.flags & HAS_COMMENT != 0 }
 
 @cold
 pub fn Parser.wrong(p: Parser, reason: str) -> SyntaxError {
@@ -268,9 +266,7 @@ pub fn Parser.settle(mut p: Parser, last: u64) {
 priv fn set_tail(mut ops: Vec<u64>, c: Closed, width: u64, last: u64) {
     let tail = width - c.width
     let kept = ops[c.op] & ~((TAIL_MAX << TAIL_SHIFT) | GROUP_LAST)
-    ops[c.op] = kept
-        | last
-        | (if tail < TAIL_MAX { tail } else { TAIL_MAX }) << TAIL_SHIFT
+    ops[c.op] = kept | last | (if tail < TAIL_MAX { tail } else { TAIL_MAX }) << TAIL_SHIFT
 }
 
 /// Whether `a` and `b` would read as another token without the blank that the source has between
@@ -298,10 +294,7 @@ pub fn Parser.count_gap(mut p: Parser) {
     let t = p.tokens[p.pos]
     if t.gap.to_u64() != (p.gap >> 4) & 1 {
         p.misfits += 1
-        if p.gap == TIGHT
-            && p.pos > 0
-            && glues(p.tokens[p.pos - 1], t, p.kind_at(1))
-        {
+        if p.gap == TIGHT && p.pos > 0 && glues(p.tokens[p.pos - 1], t, p.kind_at(1)) {
             p.gap = SPACE
         }
     }
@@ -442,13 +435,7 @@ pub fn Parser.close(mut p: Parser, g: Group) { p.close_with(g, DEDENT, 0, 0) }
 /// up to where the last item can break on its own.
 @inline(always)
 @overflow(wrap)
-pub fn Parser.close_with(
-    mut p: Parser,
-    g: Group,
-    shift: u64,
-    flags: u64,
-    head: u64,
-) {
+pub fn Parser.close_with(mut p: Parser, g: Group, shift: u64, flags: u64, head: u64) {
     p.ops.push(OP_SHIFT | CLOSE | shift)
     p.seal(g, flags, head)
 }
@@ -457,11 +444,7 @@ pub fn Parser.close_with(
 @inline(always)
 @overflow(wrap)
 pub fn Parser.seal(mut p: Parser, g: Group, flags: u64, head: u64) {
-    let end = if p.odd_lines.len() > g.odd_lines {
-        p.odd_lines[g.odd_lines]
-    } else {
-        p.width
-    }
+    let end = if p.odd_lines.len() > g.odd_lines { p.odd_lines[g.odd_lines] } else { p.width }
     let flat = end - g.width
     let step = OP_OPEN | flags
     if p.breaks != g.breaks || flat > FLAT_MAX {

@@ -214,10 +214,7 @@ priv fn Steps.before_value(mut s: Steps, place: u64, phase: u64, space: u32) {
     s.set(from, .LParen, state(GROUP, OPENED), space | PUSH)
     s.set(from, .LBracket, state(LIST, OPENED), space | PUSH)
     // Around a `..` they would take the range as their value.
-    let ranges = place == HEADER
-        || place == HEADER_END
-        || place == INDEX
-        || place == INDEX_END
+    let ranges = place == HEADER || place == HEADER_END || place == INDEX || place == INDEX_END
     if phase != TIGHTLY && phase != RANGED && !ranges {
         if phase != ASSERTED {
             s.set(from, .Return, state(place, LEFT), space)
@@ -236,12 +233,7 @@ priv fn Steps.after_value(mut s: Steps, from: u64, place: u64) {
         }
         GROUP | LIST => {
             s.set(from, .Comma, state(place, SPACED), 0)
-            s.set(
-                from,
-                if place == GROUP { .RParen } else { .RBracket },
-                0,
-                POP,
-            )
+            s.set(from, if place == GROUP { .RParen } else { .RBracket }, 0, POP)
         }
         INDEX | INDEX_END => {
             s.set(from, .RBracket, 0, POP)
@@ -301,11 +293,7 @@ priv fn Steps.postfix(mut s: Steps, place: u64, phase: u64) {
         }
     }
     // After type arguments, only these keep them from being a comparison.
-    if phase != TYPED
-        || place >= CALL && place <= LIST
-        || place >= LITERAL
-        || place == ITEM
-    {
+    if phase != TYPED || place >= CALL && place <= LIST || place >= LITERAL || place == ITEM {
         s.after_value(from, place)
     }
 }
@@ -328,12 +316,7 @@ priv fn Steps.expression(mut s: Steps, place: u64) {
     match place {
         CALL | GROUP => s.set(state(place, OPENED), .RParen, 0, POP)
         LIST => s.set(state(place, OPENED), .RBracket, 0, POP)
-        INDEX => s.set(
-            state(place, OPENED),
-            .Range,
-            state(INDEX_END, RANGED),
-            0,
-        )
+        INDEX => s.set(state(place, OPENED), .Range, state(INDEX_END, RANGED), 0)
         _ => {}
     }
     for phase in [PATH, LABEL, MEMBER, VALUE, TYPED] {
@@ -344,11 +327,7 @@ priv fn Steps.expression(mut s: Steps, place: u64) {
     if place >= CALL && place <= LIST || place >= LITERAL || place == ITEM {
         s.after_value(state(place, LEFT), place)
     }
-    for (dot, name) in [
-        (PATH_DOT, PATH),
-        (MEMBER_DOT, MEMBER),
-        (VARIANT_DOT, PATH),
-    ] {
+    for (dot, name) in [(PATH_DOT, PATH), (MEMBER_DOT, MEMBER), (VARIANT_DOT, PATH)] {
         for k in NAMES {
             s.set(state(place, dot), k, state(place, name), 0)
         }
@@ -367,12 +346,7 @@ priv fn Steps.expression(mut s: Steps, place: u64) {
         s.forbid(from, .Range)
         s.set(from, .Pipe, state(place, P_SPACED), WANT_SPACE)
         if phase == P_PATH && place != HEADER && place != HEADER_END {
-            s.set(
-                from,
-                .LBrace,
-                state(FIELDS, P_FIELD_FIRST),
-                PUSH | WANT_SPACE,
-            )
+            s.set(from, .LBrace, state(FIELDS, P_FIELD_FIRST), PUSH | WANT_SPACE)
         }
     }
 }
@@ -385,14 +359,7 @@ priv fn Steps.pattern(mut s: Steps, place: u64) {
         for k in NAMES {
             s.set(from, k, state(place, P_PATH), space)
         }
-        for k in [
-            Kind.Wild,
-            Kind.Number,
-            Kind.Text,
-            Kind.Char,
-            Kind.True,
-            Kind.False,
-        ] {
+        for k in [Kind.Wild, Kind.Number, Kind.Text, Kind.Char, Kind.True, Kind.False] {
             s.set(from, k, state(place, P_VALUE), space)
         }
         s.set(from, .Dot, state(place, P_DOT), space)
@@ -430,23 +397,13 @@ priv fn Steps.pattern_places(mut s: Steps) {
                 }
             }
             if phase == P_PATH {
-                s.set(
-                    from,
-                    .LBrace,
-                    state(FIELDS, P_FIELD_FIRST),
-                    PUSH | WANT_SPACE,
-                )
+                s.set(from, .LBrace, state(FIELDS, P_FIELD_FIRST), PUSH | WANT_SPACE)
             }
         }
     }
     for phase in [P_FIELD_FIRST, P_FIELD_NEXT] {
         for k in NAMES {
-            s.set(
-                state(FIELDS, phase),
-                k,
-                state(FIELDS, P_FIELD_NAME),
-                WANT_SPACE,
-            )
+            s.set(state(FIELDS, phase), k, state(FIELDS, P_FIELD_NAME), WANT_SPACE)
         }
         s.set(state(FIELDS, phase), .Range, state(FIELDS, P_REST), WANT_SPACE)
     }
@@ -462,12 +419,7 @@ priv fn Steps.type_at(mut s: Steps, place: u64) {
     let phases: [(u64, u32); 2] = [(T_SPACED, WANT_SPACE), (T_TIGHT, 0)]
     for (phase, space) in phases {
         s.set(state(place, phase), .Word, state(place, T_PATH), space)
-        s.set(
-            state(place, phase),
-            .LBracket,
-            state(SLICE, T_TIGHT),
-            space | PUSH,
-        )
+        s.set(state(place, phase), .LBracket, state(SLICE, T_TIGHT), space | PUSH)
     }
     s.set(state(place, T_PATH), .Dot, state(place, T_DOT), 0)
     s.set(state(place, T_PATH), .Lt, state(ANGLES, T_TIGHT), PUSH)
@@ -495,28 +447,14 @@ priv fn build_steps() -> [u32; 96600] {
     }
     s.pattern_places()
     // The fields of a literal, inside its braces or on lines of their own.
-    for (place, phase) in [
-        (LITERAL, FIELD_FIRST),
-        (LITERAL, FIELD_NEXT),
-        (FIELD, FIELD_NEXT),
-    ] {
+    for (place, phase) in [(LITERAL, FIELD_FIRST), (LITERAL, FIELD_NEXT), (FIELD, FIELD_NEXT)] {
         for k in NAMES {
             s.set(state(place, phase), k, state(place, FIELD_NAME), WANT_SPACE)
         }
     }
     s.set(state(LITERAL, FIELD_FIRST), .RBrace, 0, POP)
-    s.set(
-        state(LITERAL, FIELD_FIRST),
-        .Range,
-        state(UPDATE, TIGHTLY),
-        WANT_SPACE,
-    )
-    s.set(
-        state(LITERAL, FIELD_NEXT),
-        .Range,
-        state(UPDATE, TIGHTLY),
-        WANT_SPACE,
-    )
+    s.set(state(LITERAL, FIELD_FIRST), .Range, state(UPDATE, TIGHTLY), WANT_SPACE)
+    s.set(state(LITERAL, FIELD_NEXT), .Range, state(UPDATE, TIGHTLY), WANT_SPACE)
     s.set(state(LITERAL, FIELD_NAME), .Colon, state(LITERAL, SPACED), 0)
     s.set(state(FIELD, FIELD_NAME), .Colon, state(FIELD, SPACED), 0)
     s.set(state(LITERAL, FIELD_NAME), .Comma, state(LITERAL, FIELD_NEXT), 0)
@@ -527,12 +465,7 @@ priv fn build_steps() -> [u32; 96600] {
     s.set(state(STATEMENT, BEGIN), .Let, state(STATEMENT, LET), 0)
     s.set(state(STATEMENT, BEGIN), .Assert, state(STATEMENT, ASSERTED), 0)
     s.set(state(STATEMENT, LET), .Word, state(STATEMENT, LET_NAME), WANT_SPACE)
-    s.set(
-        state(STATEMENT, LET_NAME),
-        .Assign,
-        state(STATEMENT, SPACED),
-        WANT_SPACE,
-    )
+    s.set(state(STATEMENT, LET_NAME), .Assign, state(STATEMENT, SPACED), WANT_SPACE)
     s.set(state(STATEMENT, LET_NAME), .Colon, state(STATEMENT, T_SPACED), 0)
     // Declared fields.
     let declare = state(DECLARED, DECLARE)
@@ -549,18 +482,8 @@ priv fn build_steps() -> [u32; 96600] {
         for phase in [T_PATH, T_DONE] {
             let from = state(place, phase)
             match place {
-                STATEMENT => s.set(
-                    from,
-                    .Assign,
-                    state(STATEMENT, SPACED),
-                    WANT_SPACE,
-                )
-                DECLARED => s.set(
-                    from,
-                    .Assign,
-                    state(FIELD, SPACED),
-                    WANT_SPACE,
-                )
+                STATEMENT => s.set(from, .Assign, state(STATEMENT, SPACED), WANT_SPACE)
+                DECLARED => s.set(from, .Assign, state(FIELD, SPACED), WANT_SPACE)
                 ANGLES => {
                     s.set(from, .Comma, state(ANGLES, T_SPACED), 0)
                     s.set(from, .Gt, 0, POP)
@@ -583,9 +506,7 @@ priv fn build_resumes() -> [u32; 840] {
             } else {
                 (VALUE, TYPED)
             }
-            table[state(place, phase)] = (
-                state(place, closed) | state(place, typed) << 16
-            ).to_u32()
+            table[state(place, phase)] = (state(place, closed) | state(place, typed) << 16).to_u32()
         }
     }
     table
@@ -686,10 +607,7 @@ pub fn Parser.scan(mut p: Parser, start: LineStart) -> LineEnd {
         i += 1
         let t = tokens[i]
         step = STEPS[at * KIND_COUNT + t.kind.index()]
-        if t.gap.to_u32() != (step >> 10) & 1
-            || t.flags & (HAS_COMMENT | ODD) != 0
-            || step == 0
-        {
+        if t.gap.to_u32() != (step >> 10) & 1 || t.flags & (HAS_COMMENT | ODD) != 0 || step == 0 {
             break
         }
     }
@@ -754,10 +672,7 @@ pub fn Parser.accept_line(
     let tail: u64 = 0
     if stopped && next.gap <= GAP_BLANKS && next.flags & HAS_COMMENT == 0 {
         let after = p.tokens[end + 1]
-        if !starts_line(after)
-            || after.flags & HAS_COMMENT != 0
-            || after.kind is .RBrace
-        {
+        if !starts_line(after) || after.flags & HAS_COMMENT != 0 || after.kind is .RBrace {
             return .Unknown
         }
         if next.kind is .Comma {
@@ -768,15 +683,11 @@ pub fn Parser.accept_line(
             let after_body = p.pairs[end].to_u64() + 1
             let behind = p.tokens[after_body]
             let opens_body = match start {
-                .Header => !(
-                    behind.kind is .AndAnd | .OrOr | .Is | .Pipe | .LBrace
-                )
+                .Header => !(behind.kind is .AndAnd | .OrOr | .Is | .Pipe | .LBrace)
                 .Arm => (
                     behind.kind is .Comma
-                        || starts_line(behind)
-                            && !continues_line(p.tokens, after_body)
-                )
-                    && !names_closure(p.tokens, end + 1)
+                        || starts_line(behind) && !continues_line(p.tokens, after_body)
+                ) && !names_closure(p.tokens, end + 1)
                 _ => false
             }
             if !opens_body {
@@ -794,16 +705,12 @@ pub fn Parser.accept_line(
     }
     if start is .Argument {
         let shape = line_shape(p.tokens, p.pairs, first, end)
-        let last = next.kind is .RParen
-            || (found is .Comma && p.tokens[end + 1].kind is .RParen)
+        let last = next.kind is .RParen || (found is .Comma && p.tokens[end + 1].kind is .RParen)
         if (last && !(shape is .Open)) || (!last && found is .Line) {
             return .Unknown
         }
         p.line_shape = shape
-    } else if start is .ListItem
-        && found is .Line
-        && !(next.kind is .RBracket)
-    {
+    } else if start is .ListItem && found is .Line && !(next.kind is .RBracket) {
         return .Unknown
     }
     if start is .Argument | .ListItem {
@@ -818,9 +725,7 @@ pub fn Parser.accept_line(
     p.flush_gap()
     p.gap_counted = false
     p.width += width
-    p.ops.push(
-        OP_KEEP | tail << KEEP_TAIL_SHIFT | (end - first) << KEEP_TOKENS_SHIFT,
-    )
+    p.ops.push(OP_KEEP | tail << KEEP_TAIL_SHIFT | (end - first) << KEEP_TOKENS_SHIFT)
     p.pos = end
     found
 }
@@ -828,27 +733,19 @@ pub fn Parser.accept_line(
 /// Whether the first tokens of a body are a closure's parameters.
 priv fn names_closure(tokens: [Token], at: u64) -> bool {
     let next = tokens[at + 1].kind
-    tokens[at].kind is .FatArrow | .LParen | .Mut | .Move
-        || next is .FatArrow | .Comma | .Colon
+    tokens[at].kind is .FatArrow | .LParen | .Mut | .Move || next is .FatArrow | .Comma | .Colon
 }
 
 /// The shape of the argument `tokens[first..end]`, as the parser would find it.
 @overflow(wrap)
-priv fn line_shape(
-    tokens: [Token],
-    pairs: [u32],
-    first: u64,
-    end: u64,
-) -> Shape {
+priv fn line_shape(tokens: [Token], pairs: [u32], first: u64, end: u64) -> Shape {
     let shape: Shape = .Open
     let i = first
     while i < end {
         let t = tokens[i]
         let k = t.kind
         if k is .LParen | .LBracket | .LBrace {
-            let attached = i > first
-                && t.touches()
-                && follows_value(tokens[i - 1].kind)
+            let attached = i > first && t.touches() && follows_value(tokens[i - 1].kind)
             shape = if k is .LParen && attached {
                 .Call
             } else if k is .LBracket && attached {
@@ -871,8 +768,7 @@ priv fn line_shape(
 
 @inline(always)
 priv fn follows_value(k: Kind) -> bool {
-    k.is_member()
-        || k is .RParen | .RBracket | .RBrace | .Question | .Gt | .Text
+    k.is_member() || k is .RParen | .RBracket | .RBrace | .Question | .Gt | .Text
 }
 
 /// Whether the token at `at`, on a new line, could still belong to the line before it.
@@ -884,8 +780,7 @@ priv fn continues_line(tokens: [Token], at: u64) -> bool {
         return next.flags & UPPER == 0 && tokens[at + 1].flags & UPPER == 0
     }
     (next.kind >= .Comma && next.kind <= .Coalesce)
-        || next.kind is .LBrace | .LParen | .LBracket | .Is | .As | .Else
-            | .Catch
+        || next.kind is .LBrace | .LParen | .LBracket | .Is | .As | .Else | .Catch
         || next.kind is .Fails | .From | .Needs | .Where
 }
 

@@ -133,11 +133,7 @@ pub fn Parser.tuple_pattern(mut p: Parser, bare: bool) fails { SyntaxError } {
 /// After an item in `(...)` or `[...]`: the comma and the gap to the next item. `lone_comma` says
 /// that a comma after the only item means something, as in `(a,)`.
 @inline(always)
-pub fn Parser.item_end(
-    mut p: Parser,
-    close: Kind,
-    lone_comma: bool,
-) fails { SyntaxError } {
+pub fn Parser.item_end(mut p: Parser, close: Kind, lone_comma: bool) fails { SyntaxError } {
     let at_comma = p.kind() is .Comma
     if p.kind() == close || (at_comma && p.kind_at(1) == close) {
         p.comma(if lone_comma { ALWAYS } else { COMMA_BROKEN })
@@ -219,11 +215,7 @@ pub fn Parser.goes_on(p: Parser, at: u64) -> bool {
     if next is .From {
         return p.tokens[at + 1].kind is .LBrace
     }
-    (
-        next >= .Question
-            && next <= .Coalesce
-            && !(next is .Range | .Bang | .Tilde | .Ellipsis)
-    )
+    (next >= .Question && next <= .Coalesce && !(next is .Range | .Bang | .Tilde | .Ellipsis))
         || next is .Is | .Fails | .LBrace | .Colon
 }
 
@@ -267,9 +259,7 @@ pub fn Parser.pattern_fields_follow(p: Parser) -> bool {
     }
     let shape = p.brace_shape(p.pos)
     if after.kind is .LBrace {
-        return !starts_line(after)
-            || shape is .Fields
-            || (shape is .Names && !p.on_new_line())
+        return !starts_line(after) || shape is .Fields || (shape is .Names && !p.on_new_line())
     }
     if after.kind is .Pipe {
         return shape is .Fields | .Names
