@@ -370,6 +370,11 @@ test "braces that a header could mistake for its body keep their line" {
 
         """)?
     assert_stays("fn f() {\n    if a is .A {}\n    |y| y\n}\n")?
+    assert_becomes(
+        "fn f() { if a is .A { x: _ }\n|B | C { g() } }",
+        "fn f() {\n    if a is .A { x: _ } | B | C {\n        g()\n    }\n}\n",
+    )?
+    assert_stays("fn f() {\n    if a\n        is .None\n    {\n        b\n    }\n    { 3 }\n}\n")?
     // A body right behind a path is no part of the pattern.
     let body = "fn f() { if very_long_choice is .Green { return true } }"
     assert formatted(body, narrow)?.contains("very_long_choice\n        is .Green\n    {\n")
