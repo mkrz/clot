@@ -69,7 +69,7 @@ pub fn Parser.header(mut p: Parser) fails { SyntaxError } {
         && p.kind() is .LBrace
         && p.pos >= p.names_end
         && !(p.tokens[p.pos - 1].kind is .RBrace)
-        && p.holds_names(p.pos)
+        && p.may_hold_fields(p.pos)
         && p.tests_pattern(p.pairs[p.pos].to_u64() + 1)
     {
         p.body_below = p.pos
@@ -171,6 +171,8 @@ pub fn Parser.one_statement(mut p: Parser) fails { SyntaxError } {
         .Range if p.quotes > 0 => {
             p.take()
             p.splice()?
+            // Only a line's end or a `;` ends spliced statements.
+            p.breaks += 1
         }
         _ => {
             let _ = p.expr()?
@@ -326,7 +328,7 @@ pub fn Parser.arms(mut p: Parser, catching: bool) fails { SyntaxError } {
             // `a is .Some .None => ..`: a variant may start the next arm on the same line.
             p.gap = SOFT_ITEM
         } else {
-            p.field_end()?
+            p.field_end(false)?
         }
     }
     p.ops.push(OP_SHIFT | DEDENT)

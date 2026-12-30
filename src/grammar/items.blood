@@ -309,7 +309,7 @@ pub fn Parser.inline_body(mut p: Parser, variants: bool) fails { SyntaxError } {
         } else {
             p.field()?
         }
-        p.field_end()?
+        p.field_end(false)?
     }
     if p.odd_lines.len() > texts {
         // Text over several lines never shares a line with the braces.
@@ -493,7 +493,7 @@ pub fn Parser.row(mut p: Parser) fails { SyntaxError } {
     p.gap = SOFT_SPACE
     while !(p.kind() is .RBrace) {
         p.path()?
-        p.field_end()?
+        p.field_end(false)?
     }
     p.ops.push(OP_SHIFT | DEDENT)
     p.gap_before_close(SOFT_SPACE)

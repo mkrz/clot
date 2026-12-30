@@ -413,6 +413,63 @@ test "separators stay where Blood needs them to tell fields from a body" {
     assert_stays("fn f() {\n    if x\n    {\n        y\n    } is ()\n}\n")?
 }
 
+test "a list that keeps its commas leaves the braces inside it alone" {
+    assert_stays("""
+        fn f() {
+            if y is true
+                && race {
+                    y,
+                    {
+                        let z = T { y }
+                        z.y
+                    }
+                } is true
+            {
+                g()
+            }
+        }
+
+        """)?
+}
+
+test "spliced statements stay statements and a spliced record stays one" {
+    assert_becomes("fn f() { quote { if $$x { ..$$stmts; } is _ } }", """
+        fn f() {
+            quote {
+                if $$x
+                {
+                    ..$$stmts
+                } is _
+            }
+        }
+
+        """)?
+    assert_becomes("fn f() { quote { let f = { => ..$$stmts; } } }", """
+        fn f() {
+            quote {
+                let f = { =>
+                    ..$$stmts
+                }
+            }
+        }
+
+        """)?
+    assert_stays("fn f() {\n    quote {\n        $$shape { ..$$fields }\n    }\n}\n")?
+    assert_stays("fn f() {\n    quote {\n        P { x: 1, ..$$base.b + 1 }\n    }\n}\n")?
+}
+
+test "a type in brackets may start a literal, a value may not" {
+    assert_stays("fn f() {\n    if (E).V { a: 2 } is .V { .. } {\n        g()\n    }\n}\n")?
+    assert_stays("fn f() -> G<u64> { (G.V<u64>) { a: 2 } }\n")?
+    assert formatted("fn f() { if (true) {} is _ }", Style {})?.contains("if (true)\n    {}")
+}
+
+test "empty braces go below a long variant together with the body's" {
+    let source = "fn f(x: E) { if x is .AnAccountWithAnExpiredAuthorizationCredential {} { return } }"
+    assert formatted(source, Style { line_width: 60 })?.contains("Credential\n        {} {\n")
+    assert_stays("fn f(x: E) {\n    if x is .A {} {\n        return\n    }\n}\n")?
+}
+
 test "words around braces in a condition read as Blood reads them" {
     assert_becomes(
         "fn f() { if T.A { y: 1 }\nis .A { y: 1 } == true { g() } }",

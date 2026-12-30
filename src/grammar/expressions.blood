@@ -238,7 +238,7 @@ pub fn Parser.attached(mut p: Parser, literals: bool) -> Shape fails { SyntaxErr
     let spliced = head is .Dollar && p.quotes > 0
     if head is .LParen {
         // `(Pair) { at: 2 }`.
-        path = p.kind() is .LBrace && (literals || p.holds_path(start))
+        path = p.kind() is .LBrace | .Dot && p.path_end(start + 1) == p.pos - 1
     }
     loop {
         match p.kind() {
@@ -349,7 +349,7 @@ pub fn Parser.attached(mut p: Parser, literals: bool) -> Shape fails { SyntaxErr
             .LBrace => {
                 if p.on_new_line()
                     || !(path || spliced && shape is .Open)
-                    || !(literals || p.pos != word && p.tests_literal())
+                    || !(literals || p.pos != word && p.tests_literal(start))
                 {
                     break
                 }
@@ -372,28 +372,43 @@ pub fn Parser.attached(mut p: Parser, literals: bool) -> Shape fails { SyntaxErr
     shape
 }
 
-/// Whether the brackets from `start` to the cursor hold only a path, so a literal's braces may
-/// follow.
+/// The index after the path at `at`, or 0. Brackets around its start change nothing, so
+/// `(Shape<u8>).Dot` is one.
 @overflow(wrap)
-priv fn Parser.holds_path(p: Parser, start: u64) -> bool {
-    let first = start
-    let last = p.pos - 1
-    while p.tokens[first].kind is .LParen && p.pairs[first].to_u64() == last {
-        first += 1
-        last -= 1
-    }
-    // Names with a dot between them; `(assert ok)` is none.
-    let after_name = false
-    for t in p.tokens[first..last + 1] {
-        if t.kind is .Dot {
-            after_name = false
-        } else if !after_name && (t.kind is .SelfType | .SelfValue || t.kind.is_member()) {
-            after_name = true
+priv fn Parser.path_end(p: Parser, at: u64) -> u64 {
+    let tokens = p.tokens.view_of()
+    let pairs = p.pairs.view_of()
+    let i = at
+    match tokens[i].kind {
+        .LParen => {
+            i = p.path_end(at + 1)
+            if i == 0 || i != pairs[at].to_u64() {
+                return 0
+            }
+            i += 1
+        }
+        .Dollar if p.quotes > 0 => i = if tokens[i + 1].kind is .LParen {
+            pairs[i + 1].to_u64() + 1
         } else {
-            return false
+            i + 2
+        }
+        .Dot if tokens[i + 1].kind.is_member() => i += 2
+        .SelfType | .SelfValue => i += 1
+        _ if tokens[i].kind.is_name() => i += 1
+        _ => return 0
+    }
+    loop {
+        if tokens[i].kind is .Dot && tokens[i + 1].kind.is_member() {
+            i += 2
+        } else if tokens[i].kind is .Lt {
+            i = skip_type_args(tokens, pairs, i, 0)
+            if i == 0 {
+                return 0
+            }
+        } else {
+            return i
         }
     }
-    after_name
 }
 
 /// A line that starts with `.Name` or `.{` is a new value, not a field of the one before.
@@ -403,21 +418,38 @@ pub fn Parser.starts_dot_literal(p: Parser) -> bool {
     p.on_new_line() && (next.kind is .LBrace || next.flags & UPPER != 0)
 }
 
+/// Whether the path from `start` to the cursor is a splice or ends in a field of something, with
+/// or without brackets around it.
+@overflow(wrap)
+priv fn Parser.names_field(p: Parser, start: u64) -> bool {
+    let first = start
+    while p.tokens[first].kind is .LParen {
+        first += 1
+    }
+    let last = p.pos - 1
+    while p.tokens[last].kind is .RParen {
+        last -= 1
+    }
+    p.tokens[first].kind is .Dollar || last > first + 1 && p.tokens[last - 1].kind is .Dot | .Dollar
+}
+
 /// Whether the `{` at the cursor holds the fields of a literal that a condition tests, as in
 /// `if Pair { at: 2 } is ..`, by Blood's rule. Commas that decide it stay.
+/// The literal's type starts at `start`.
 @overflow(wrap)
-pub fn Parser.tests_literal(mut p: Parser) -> bool {
+pub fn Parser.tests_literal(mut p: Parser, start: u64) -> bool {
     if !p.in_condition(0) {
         return false
     }
+    let splices: Splices = if p.names_field(start) { .Anywhere } else { .BehindNames }
     let end = p.pairs[p.pos].to_u64()
     let tested = p.tests_pattern(end + 1)
-    let fits = match p.brace_shape(p.pos, true) {
+    let fits = match p.brace_shape(p.pos, splices) {
         .Fields => tested || p.prefers_fields
         .Names => tested && p.prefers_fields
         .Other => false
     }
-    if fits && !(tested && p.prefers_fields) && p.holds_names(p.pos) {
+    if fits && !(tested && p.prefers_fields) && p.may_hold_fields(p.pos) {
         p.names_end = end
     }
     fits
@@ -1128,6 +1160,19 @@ pub fn Parser.literal(mut p: Parser) fails { SyntaxError } {
         p.body_width = head
         return
     }
+    if p.quotes > 0 && p.kind() is .Range && p.kind_at(1) is .Dollar {
+        let shape = p.splice_shape(p.pos + 1, false)
+        if shape is .Fields | .Names {
+            // One splice alone. A `}` on a line of its own would make it a statement.
+            p.gap = SPACE
+            p.take()
+            p.splice()?
+            p.gap = SPACE
+            p.take()
+            p.body_width = head
+            return
+        }
+    }
     let g = p.open()
     if p.on_new_line() {
         p.breaks += 1
@@ -1135,11 +1180,12 @@ pub fn Parser.literal(mut p: Parser) fails { SyntaxError } {
     p.ops.push(OP_SHIFT | INDENT)
     p.gap = SOFT_SPACE
     let texts = p.odd_lines.len()
+    let stays = p.pos < p.names_end
     while !(p.kind() is .RBrace) {
         if !p.on_new_line() || !(p.scan(.Field) is .Line) {
             p.literal_field()?
         }
-        p.field_end()?
+        p.field_end(stays)?
     }
     if p.odd_lines.len() > texts {
         // Text over several lines never shares a line with the braces.
@@ -1156,11 +1202,7 @@ pub fn Parser.literal(mut p: Parser) fails { SyntaxError } {
 pub fn Parser.literal_field(mut p: Parser) fails { SyntaxError } {
     if p.kind() is .Range {
         p.take()
-        if p.kind() is .Dollar && p.quotes > 0 {
-            p.splice()?
-        } else {
-            let _ = p.expr()?
-        }
+        let _ = p.expr()?
         return
     }
     p.name()?
@@ -1178,12 +1220,15 @@ pub fn Parser.brace_items(mut p: Parser) fails { SyntaxError } {
     let g = p.open()
     p.ops.push(OP_SHIFT | INDENT)
     p.gap = SOFT_SPACE
+    // Only this list keeps its commas, not the braces inside it.
+    let stays = p.pos < p.names_end
+    p.names_end = 0
     while !(p.kind() is .RBrace) {
         if p.kind() is .Move | .Mut {
             p.take_then_space()
         }
         let _ = p.expr()?
-        p.field_end()?
+        p.field_end(stays)?
     }
     p.ops.push(OP_SHIFT | DEDENT)
     p.gap_before_close(SOFT_SPACE)
