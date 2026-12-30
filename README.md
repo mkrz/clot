@@ -6,7 +6,8 @@
 </p>
 
 <p align="center">
-  A fast, opinionated formatter for <a href="https://github.com/anomalyco/blood">Blood</a>, written in Blood and shipped as a single binary.
+  <strong>Stop the bleeding.</strong> A fast, opinionated formatter for <a href="https://github.com/anomalyco/blood">Blood</a>, written in Blood and shipped as a single binary.<br>
+  Checks 4.35 million lines of unformatted Blood in 0.21 s on 20 threads.
 </p>
 
 ```console
@@ -21,7 +22,7 @@ $ clot --check
 all files clotted.
 ```
 
-The first check exits with `1`. The second exits with `0`. Set `NO_COLOR=1` for the plain output shown here.
+The first `--check` exits with `1`; the second exits with `0`. Interactive terminals get color, drops and timings; pipes, `CI` and `NO_COLOR` get the plain output shown above.
 
 ## Install
 
@@ -29,45 +30,68 @@ The first check exits with `1`. The second exits with `0`. Set `NO_COLOR=1` for 
 curl -fsSL https://raw.githubusercontent.com/mkrz/clot/main/install.sh | sh
 ```
 
-Or download a binary from [GitHub Releases](https://github.com/mkrz/clot/releases) for Linux x86-64 (requires x86-64-v3, including AVX2), Linux arm64, or macOS on Apple silicon.
+[install.sh](install.sh) verifies the SHA-256 checksum and puts `clot` in `~/.local/bin`. Set `CLOT_DIR` to change the destination or `CLOT_VERSION` to pin a release.
 
-To build from source, run this in the repository root with [Blood 0.0.25](https://github.com/anomalyco/blood/releases/tag/v0.0.25) and Clang 16 or newer.
+Prebuilt binaries are published on [GitHub Releases](https://github.com/mkrz/clot/releases) for:
+
+- **Linux x86-64** — requires an `x86-64-v3` CPU (including AVX2)
+- **Linux arm64**
+- **macOS Apple silicon** (`arm64`)
+
+### Build from source
+
+Requires [Blood 0.0.25](https://github.com/anomalyco/blood/releases/tag/v0.0.25) and Clang 16 or newer. Run from the repository root:
 
 ```sh
 blood pkg fetch
-blood build --release -o clot
+blood build --release -o target/clot
 ```
 
-## Style
+## What it does
 
 **Before**
 
 ```blood
-pub fn pulse(beats:u64,seconds:u64)->u64{
-if seconds==0{return 0;}
-beats*60/seconds
+pub fn triage(patient:str,bpm:u64,systolic:u64,diastolic:u64)->Reading{
+if bpm==0{return Reading{patient,bpm:0,stable:false};}
+let stable=bpm>=50&&bpm<=110&&systolic<140&&diastolic<90;
+Reading{
+patient,bpm,stable,
+}
 }
 ```
 
-**After** `clot --stdin`
+**After** (`clot --stdin`)
 
 ```blood
-pub fn pulse(beats: u64, seconds: u64) -> u64 {
-    if seconds == 0 {
-        return 0
+pub fn triage(
+    patient: str,
+    bpm: u64,
+    systolic: u64,
+    diastolic: u64,
+) -> Reading {
+    if bpm == 0 {
+        return Reading { patient, bpm: 0, stable: false }
     }
-    beats * 60 / seconds
+    let stable = bpm >= 50 && bpm <= 110 && systolic < 140 && diastolic < 90
+    Reading {
+        patient
+        bpm
+        stable
+    }
 }
 ```
 
-- By default, clot aims for 80 columns and indents with four spaces.
-- Each statement gets its own line. Old trailing semicolons disappear.
-- When a list breaks across lines, `(...)` and `[...]` get trailing commas. `{...}` gets none.
-- Start a new line after a struct literal’s opening `{` and clot keeps it multiline, even if it would fit on one line.
-- Blank lines between statements and declarations stay, up to one at a time.
-- Code stays in source order. String contents and comment text stay intact, except for trailing spaces on comments.
+clot makes formatting choices so you don't have to argue about them:
 
-## Speed
+- Targets 80 columns and indents with four spaces by default.
+- Gives each statement its own line and drops redundant trailing semicolons.
+- Adds trailing commas when `(...)` or `[...]` break across lines; multiline `{...}` gets none.
+- Keeps a struct literal multiline when you put a newline after `{`, even if it would fit on one line.
+- Preserves blank lines between statements and declarations, collapsing runs to at most one.
+- Keeps code in source order and leaves strings and comments intact (apart from stripping trailing spaces on comments).
+
+## Benchmarks
 
 | Task | blood-fmt 0.1.0 | clot, one core | clot, all cores |
 | --- | ---: | ---: | ---: |
@@ -75,9 +99,9 @@ pub fn pulse(beats: u64, seconds: u64) -> u64 {
 | Check formatted code | 6.9 s | 2.0 s (3.4×) | 0.22 s (32×) |
 | Format and write | 41.7 s | 4.0 s (10×) | 0.50 s (84×) |
 
-Median wall time on the [public Blood repository](https://github.com/anomalyco/blood): 6,248 files, 4.35 million lines, 218 MB, on a Threadripper 1920X with 20 threads. For the second row, each formatter checks its own output. In the last row, part of blood-fmt’s time goes into flushing every file to disk, which clot leaves to the system. Run [tools/bench.sh](tools/bench.sh) to measure your own code.
+Median wall time on the [public Blood repository](https://github.com/anomalyco/blood): 6,248 files, 4.35 million lines, 218 MB, on a Threadripper 1920X with 20 threads. In the second row, each formatter checks its own output. In the last row, part of blood-fmt's time goes into flushing every file to disk, which clot leaves to the operating system. Run [tools/bench.sh](tools/bench.sh) to measure on your own codebase.
 
-clot uses SIMD to find token starts 64 bytes at a time. The parser builds a flat list of layout instructions and measures every group in the same pass, so the printer can choose line breaks without looking ahead. A small state table lets clot keep common, correctly spaced lines whole. The printer copies unchanged runs of source bytes, and clot spreads files across all available cores.
+**Why it's fast:** clot lexes 64 bytes at a time with SIMD, uses a compact state table to accept already-formatted lines whole, and parses in a single pass into a flat list of layout steps with group widths measured upfront so the printer needs no lookahead. The printer copies unchanged runs of source bytes verbatim (and stops at the first diff under `--check`), while a worker pool distributes files across available cores.
 
 ## Usage
 
@@ -85,31 +109,46 @@ clot uses SIMD to find token starts 64 bytes at a time. The parser builds a flat
 clot [OPTIONS] [PATH...]
 ```
 
-Run `clot` to format Blood files in the current directory and its subdirectories in place. Pass files or directories to narrow the scope, as in `clot src tests/example.blood`.
+Run `clot` with no paths to format every `.blood` file in the current directory and below in place. Pass files or directories to narrow the scope, as in `clot src tests/example.blood`.
+
+When walking directories, clot skips hidden files and directories (such as `.git` and `.blood`) and respects `.gitignore`. Explicit file paths must end in `.blood`. Modified files are swapped in atomically, preserving permissions and symlinks.
+
+### Options
 
 | Option | Effect |
 | --- | --- |
-| `--check` | List files that need formatting and leave them unchanged. |
+| `--check` | Check files without modifying them; list unformatted files and exit with `1` if any need formatting. |
 | `--stdin`, `-` | Read Blood from standard input and write formatted code to standard output. |
-| `--init` | Create a config with the defaults in the current directory. |
-| `--config PATH` | Use this config for every file. |
-| `--threads N` | Use up to `N` threads (1–512). Defaults to one per CPU. |
-| `-h`, `--help` | Show help. |
-| `-V`, `--version` | Show the version. |
+| `--init` | Write a default config file in the current directory (fails if one already exists). |
+| `--config PATH` | Use this config file for every file in the run. |
+| `--threads N` | Use up to `N` worker threads (`1`–`512`). Defaults to one per CPU. |
+| `-h`, `--help` | Show help and exit. |
+| `-V`, `--version` | Show the version and exit. |
 
-Use `clot --stdin < src/main.blood` to preview a file. Add `--check` to get just the exit status. Standard input uses the current directory’s config unless you pass `--config`.
+`--config=PATH` and `--threads=N` are also accepted, and `--` stops option parsing so paths starting with `-` can follow.
 
-| Exit code | Meaning |
+To preview formatting or check standard input without touching disk:
+
+```sh
+clot --stdin < src/main.blood
+clot --stdin --check < src/main.blood
+```
+
+Standard input uses the nearest config from the current directory upward unless you pass `--config`.
+
+### Exit codes
+
+| Code | Meaning |
 | --- | --- |
-| `0` | Formatting succeeded or the check passed. |
+| `0` | All files are formatted (or `--check` passed). |
 | `1` | `--check` found code that needs formatting. |
-| `2` | An error occurred. |
+| `2` | Something went wrong (bad CLI arguments, invalid config, unreadable path, no `.blood` files found, or a parse error). |
 
-If a file fails to parse, clot reports `path:line:column` and the reason on standard error. It leaves that file unchanged, finishes formatting the others and exits with `2`.
+If a file fails to parse, clot prints `path:line:column: reason` to standard error (or `<stdin>:line:column: reason` for standard input), leaves that file untouched, finishes the rest of the files and exits with `2`. If a config file is invalid, clot reports the error and exits with `2` without modifying any files.
 
 ## Configuration
 
-Run `clot --init` to write the defaults to `clot.blood`. You can leave out any setting to keep its default.
+Generate a starter config with `clot --init`:
 
 ```blood
 Clot {
@@ -122,17 +161,23 @@ Clot {
 }
 ```
 
-- `line_width` accepts 20–400 columns and `indent_width` accepts 1–8.
-- `use_tabs` and `final_newline` accept `true` or `false`. Choose `.Lf` or `.Crlf` for `line_ending`.
-- `ignore` takes glob patterns relative to the config’s directory, such as `["vendor/**"]`.
+Any omitted setting keeps its default:
 
-A config applies to its directory and everything below it. The nearest config wins.
+| Setting | Default | Accepted values |
+| --- | --- | --- |
+| `line_width` | `80` | `20`–`400` columns |
+| `indent_width` | `4` | `1`–`8` |
+| `use_tabs` | `false` | `true` or `false` |
+| `line_ending` | `.Lf` | `.Lf` or `.Crlf` |
+| `final_newline` | `true` | `true` or `false` |
+| `ignore` | `[]` | List of plain double-quoted glob patterns relative to the config's directory, e.g. `["vendor/**", "*.gen.blood"]` |
 
-If a package’s root is also its source directory, Blood reads `clot.blood` as code and `blood check` fails. Use `.clot.blood` there. `clot --init` picks the right name automatically.
+- **Nearest config wins:** a config applies to its directory and everything below it. Use `--config PATH` to force one config across the whole run.
+- **Root-source packages (`.clot.blood`):** if a package's root is also its source directory, Blood treats `clot.blood` as source code and `blood check` fails. Name the file `.clot.blood` there instead — `clot --init` checks `package.blood` and picks the right name automatically. (If both exist in the same directory, `clot.blood` wins.)
 
 ## CI
 
-Once clot is on `PATH`, add this step to your GitHub Actions workflow.
+Once `clot` is on `PATH`, add a formatting check to GitHub Actions (`CI=true` selects plain output automatically):
 
 ```yaml
 - name: Check formatting
@@ -141,7 +186,7 @@ Once clot is on `PATH`, add this step to your GitHub Actions workflow.
 
 ## Credits
 
-[oxfmt](https://oxc.rs/docs/guide/usage/formatter) and [blood-fmt](https://github.com/uhvesta/blood-fmt) inspired clot. It shares no code with either project.
+clot takes inspiration from [oxfmt](https://oxc.rs/docs/guide/usage/formatter) and [blood-fmt](https://github.com/uhvesta/blood-fmt). It shares no code with either project.
 
 ## License
 
