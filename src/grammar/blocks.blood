@@ -20,7 +20,7 @@ pub fn Parser.open_brace(mut p: Parser) fails { SyntaxError } {
         fail p.expected("`{`")
     }
     // `if try {` would read the braces as the operand of `try`.
-    let stays = p.on_new_line() && p.after_head_name() || p.body_looks_like_fields()
+    let stays = p.on_new_line() && p.after_head_name() || p.body_below == p.pos
     if p.header is .Some(g) {
         p.header = .None
         p.ops.push(OP_SHIFT | DEDENT)
@@ -60,7 +60,20 @@ pub fn Parser.header(mut p: Parser) fails { SyntaxError } {
         p.gap = SPACE
         return
     }
+    if p.condition == p.depth + 1 {
+        p.prefers_fields = p.starts_with_fields()
+    }
     let _ = p.long_expr(.Header)?
+    if p.prefers_fields
+        && p.condition == p.depth + 1
+        && p.kind() is .LBrace
+        && p.pos >= p.names_end
+        && !(p.tokens[p.pos - 1].kind is .RBrace)
+        && p.holds_names(p.pos)
+        && p.tests_pattern(p.pairs[p.pos].to_u64() + 1)
+    {
+        p.body_below = p.pos
+    }
     p.gap = SPACE
 }
 
@@ -140,7 +153,7 @@ pub fn Parser.statements(mut p: Parser) fails { SyntaxError } {
 @overflow(wrap)
 pub fn Parser.semicolon(mut p: Parser) {
     let next = p.pos + 1
-    if !(p.tokens[next].kind is .RBrace) && p.goes_on(next) {
+    if p.pos < p.names_end || !(p.tokens[next].kind is .RBrace) && p.goes_on(next) {
         p.take()
     } else {
         p.drop_token()
@@ -210,9 +223,11 @@ pub fn Parser.if_chain(mut p: Parser) fails { SyntaxError } {
         let line: Option<Stretch> = if style is .Open { .Some(p.begin()) } else { .None }
         p.take_then_space()
         let condition = p.condition
+        let prefers_fields = p.prefers_fields
         p.condition = p.depth + 1
         p.header()?
         p.condition = condition
+        p.prefers_fields = prefers_fields
         p.line_head = line
         p.block(style)?
         if head == 0 {

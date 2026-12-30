@@ -388,7 +388,47 @@ test "braces that a header could mistake for its body keep their line" {
     let names = "fn f() { if scan(first, second, third)? is Pair { a, b } { g() } }"
     assert !formatted(names, narrow)?.contains("\n        is ")
     let literal = "fn f() { if Pair { at: 2, to: 3 } is Pair.Some.Long.Name(x) { g() } }"
-    assert !formatted(literal, narrow)?.contains("\n        is ")
+    assert formatted(literal, narrow)?.contains("}\n        is ")
+}
+
+test "separators stay where Blood needs them to tell fields from a body" {
+    // Both comments force a line break, so only the comma says that `y` is a field.
+    let beside_comments = "fn f() {\n    if x\n        is .A // a\n        { y, } // b\n    {\n        g()\n    }\n}\n"
+    assert_stays(beside_comments)?
+    assert_stays("fn f() {\n    if x is .A { y, } is true {\n        g()\n    }\n}\n")?
+    assert_stays("fn f() {\n    if x is .B && T.A { y, } is .A { .. } {\n        g()\n    }\n}\n")?
+    assert_becomes(
+        "fn f() { if T.A { y: 1, } is .A { y, z, } == true { g() } }",
+        "fn f() {\n    if T.A { y: 1 } is .A { y, z } == true {\n        g()\n    }\n}\n",
+    )?
+    // The first braces are tested, so the body would become fields too without its `;`.
+    assert_stays("""
+        fn f() {
+            if T.A {} is .A {
+                y;
+            } is ()
+        }
+
+        """)?
+    assert_stays("fn f() {\n    if x\n    {\n        y\n    } is ()\n}\n")?
+}
+
+test "words around braces in a condition read as Blood reads them" {
+    assert_becomes(
+        "fn f() { if T.A { y: 1 }\nis .A { y: 1 } == true { g() } }",
+        "fn f() {\n    if T.A { y: 1 } is .A { y: 1 } == true {\n        g()\n    }\n}\n",
+    )?
+    assert_stays("fn f() {\n    if T.A {} is .A {\n        g()\n    }\n}\n")?
+    assert_stays("fn f() {\n    if x is .None {\n        y\n    }\n    is(y)\n}\n")?
+    assert_stays("fn f() {\n    if (T.A) { y: 1 } is .A {\n        g()\n    }\n}\n")?
+    assert_stays("fn f() -> T { (T.A) { y: 1 } }\n")?
+    // One name between two `|` that start lines is an alternative, not a closure.
+    assert_becomes(
+        "fn f() { while x is .A {}\n|B\n|C {} { g() } }",
+        "fn f() {\n    while x is .A {} | B | C {} {\n        g()\n    }\n}\n",
+    )?
+    let long = "fn f() { if selected_account_from_the_current_session\nis .None {} { return } }"
+    assert formatted(long, Style { line_width: 60 })?.contains("session\n        is .None {} {\n")
 }
 
 test "a pattern that breaks below its value keeps the indent of its is" {

@@ -11,7 +11,7 @@ pub fn Parser.pattern(mut p: Parser, braces: bool) fails { SyntaxError } {
         breaks: p.breaks
         odd_lines: p.odd_lines.len()
     }
-    p.one_pattern(braces)?
+    p.path_pattern(braces)?
     let alternative = if p.kind() is .Pipe { p.width } else { 0 }
     if alternative != 0 {
         p.ops.push(OP_SHIFT | INDENT)
@@ -21,7 +21,7 @@ pub fn Parser.pattern(mut p: Parser, braces: bool) fails { SyntaxError } {
             let width = p.width
             p.gap = FILL
             p.take_then_space()
-            p.one_pattern(braces)?
+            p.path_pattern(braces)?
             p.set_fill(last, width)
         }
         p.close_with(g, DEDENT, 0, 0)
@@ -29,34 +29,6 @@ pub fn Parser.pattern(mut p: Parser, braces: bool) fails { SyntaxError } {
     }
     p.alternative = alternative
     p.leave()
-}
-
-pub fn Parser.one_pattern(mut p: Parser, braces: bool) fails { SyntaxError } {
-    p.path_pattern(braces)?
-    if !braces {
-        p.pattern_end = p.pos
-    }
-}
-
-/// Whether the `{` at the cursor opens a body that would read as the fields of the pattern before
-/// it if they shared a line: names alone, and another `{` on the line after it. The `;` between
-/// the names don't count, because they go away.
-@overflow(wrap)
-pub fn Parser.body_looks_like_fields(p: Parser) -> bool {
-    let end = p.pairs[p.pos].to_u64()
-    let after = p.tokens[end + 1]
-    if p.pattern_end != p.pos
-        || p.bare_fields == p.pos
-        || !(after.kind is .LBrace)
-        || !starts_line(after)
-    {
-        return false
-    }
-    let i = p.pos + 1
-    while p.tokens[i].kind is .Semi || p.tokens[i].kind.is_name() {
-        i += 1
-    }
-    i == end && i > p.pos + 1
 }
 
 priv fn Parser.path_pattern(mut p: Parser, braces: bool) fails { SyntaxError } {
@@ -103,13 +75,9 @@ priv fn Parser.path_pattern(mut p: Parser, braces: bool) fails { SyntaxError } {
             p.pattern_path_end()?
         }
     }
-    if p.kind() is .LBrace && (braces || p.fields_follow(p.pos)) {
-        let tells = braces || p.fields_tell(p.pos)
+    if p.kind() is .LBrace && (braces || p.fields_follow()) {
         p.gap = SPACE
         p.pattern_fields()?
-        if !tells {
-            p.bare_fields = p.pos
-        }
     } else if p.kind() is .LParen && !p.on_new_line() {
         p.tuple_pattern(false)?
     }
@@ -188,14 +156,15 @@ pub fn Parser.item_end(mut p: Parser, close: Kind, lone_comma: bool) fails { Syn
 pub fn Parser.field_end(mut p: Parser) fails { SyntaxError } {
     let at_comma = p.kind() is .Comma
     let next = if at_comma { p.pos + 1 } else { p.pos }
+    let stays = p.pos < p.names_end
     if p.tokens[next].kind is .RBrace {
-        p.comma(0)
+        p.comma(if stays && p.tokens[p.pos - 2].kind is .LBrace { ALWAYS } else { 0 })
         return
     }
     if !at_comma && !p.on_new_line() {
         fail p.expected("`,` or a new line")
     }
-    if p.goes_on(next) {
+    if stays || p.goes_on(next) {
         p.comma(ALWAYS)
     } else {
         // A broken list writes no comma here, so the item before it ends the line.
@@ -285,78 +254,89 @@ pub fn Parser.pattern_fields(mut p: Parser) fails { SyntaxError } {
     p.close_with(g, 0, 0, 0)
 }
 
-/// Whether the `{` at `open`, after `is Variant`, holds its fields and isn't the body: the token after the
-/// matching `}` tells.
+/// Whether the `{` at the cursor, after `is Variant` in a header, holds its fields and isn't the
+/// body. Also notes what keeps Blood's answer the same once clot has moved the braces and dropped
+/// the separators between names.
 @overflow(wrap)
-pub fn Parser.fields_follow(p: Parser, open: u64) -> bool {
-    let behind = p.pairs[open].to_u64() + 1
-    let after = p.tokens[behind]
-    if after.kind is .AndAnd | .OrOr {
-        return true
+pub fn Parser.fields_follow(mut p: Parser) -> bool {
+    let open = p.pos
+    let end = p.pairs[open].to_u64()
+    let below = p.on_new_line()
+    let body_below = starts_line(p.tokens[end + 1])
+    let fields = p.reads_fields(p.brace_shape(open, false), below, body_below)
+    if !p.holds_names(open) {
+        return fields
     }
-    let shape = p.brace_shape(open)
-    if after.kind is .LBrace {
-        return !starts_line(after)
-            || shape is .Fields
-            || (shape is .Names && !starts_line(p.tokens[open]))
-    }
-    if after.kind is .Pipe {
-        if !(shape is .Fields)
-            && starts_line(after)
-            && p.tokens[behind + 1].touches()
-            && p.pipe_opens_closure(behind)
-        {
-            // The braces were the body, and a closure starts the next line.
-            return false
+    if fields {
+        p.bare_fields = end + 1
+        // Only a comment keeps clot from putting both braces on the pattern's line.
+        let below = p.tokens[open].flags & HAS_COMMENT != 0
+        let body_below = p.tokens[end + 1].flags & HAS_COMMENT != 0
+        // A `|` gets a space behind it, so it never looks like a closure's.
+        if !(p.tokens[end + 1].kind is .Pipe) && !p.reads_fields(.Names, below, body_below) {
+            p.names_end = end
         }
-        return shape is .Fields | .Names || p.tokens[open + 1].kind is .RBrace
+    } else if p.reads_fields(.Names, true, body_below) {
+        p.names_end = end
+    } else if p.reads_fields(.Names, false, body_below) {
+        p.body_below = open
     }
-    after.kind is .Is && p.in_condition(1) && shape is .Fields | .Names
+    fields
 }
 
-/// Whether an `is` at the cursor may start a line. In a header, a literal before it or braces that
-/// end its pattern can only be told from the body while they share a line with what follows.
+/// Blood's rule for the `{` at the cursor after `is Variant`: whether braces of that shape hold
+/// fields. `below` and `body_below` say whether they and what follows them start a line.
 @overflow(wrap)
-pub fn Parser.is_may_break(p: Parser, literals: bool) -> bool {
-    if literals {
+priv fn Parser.reads_fields(p: Parser, shape: BraceShape, below: bool, body_below: bool) -> bool {
+    let behind = p.pairs[p.pos].to_u64() + 1
+    let after = p.tokens[behind].kind
+    if after is .AndAnd | .OrOr {
         return true
     }
-    if p.tokens[p.pos - 1].kind is .RBrace {
+    if after is .LBrace {
+        return !body_below || shape is .Fields || shape is .Names && !below && behind > p.pos + 2
+    }
+    let tested = p.in_condition(1) && p.tests_pattern(behind)
+    let prefers = p.in_condition(1) && p.prefers_fields
+    match shape {
+        .Fields => tested || prefers || after is .Pipe
+        .Names => tested && prefers || after is .Pipe && !p.closure_starts_line(behind)
+        .Other => false
+    }
+}
+
+/// Whether the braces at `open` hold nothing but names. Without the separators, which go away
+/// when each name gets a line, Blood no longer sees whether they are fields or a body.
+@overflow(wrap)
+pub fn Parser.holds_names(p: Parser, open: u64) -> bool {
+    let i = open + 1
+    while p.tokens[i].kind is .Comma | .Semi || p.tokens[i].kind.is_name() {
+        i += 1
+    }
+    p.tokens[i].kind is .RBrace
+}
+
+/// Whether the first `{` of the condition at the cursor closes right before its first `is`. Then
+/// Blood reads braces in the condition as fields where it can.
+@overflow(wrap)
+pub fn Parser.starts_with_fields(p: Parser) -> bool {
+    let i = p.pos
+    loop {
+        match p.tokens[i].kind {
+            .Is | .Semi | .RParen | .RBracket | .RBrace | .End => return false
+            .LParen | .LBracket => { i = p.pairs[i].to_u64() + 1 }
+            .LBrace => break
+            _ => { i += 1 }
+        }
+    }
+    if i == p.pos || !p.tests_pattern(p.pairs[i].to_u64() + 1) {
         return false
     }
-    let i = p.pos + 1
-    loop {
-        // One alternative: a literal or a path, then what it holds.
-        while p.tokens[i].kind is .Dot | .Minus | .Number | .Char | .Text | .True | .False | .Wild
-            || p.tokens[i].kind.is_member()
-        {
-            i += 1
-        }
-        if p.tokens[i].kind is .LParen {
-            i = p.pairs[i].to_u64() + 1
-        } else if p.tokens[i].kind is .LBrace && p.fields_follow(i) {
-            let after = p.pairs[i].to_u64() + 1
-            if p.tokens[after].kind is .LBrace && !p.fields_tell(i) {
-                return false
-            }
-            i = after
-        }
-        if !(p.tokens[i].kind is .Pipe) {
-            return true
-        }
-        i += 1
+    match p.tokens[i - 1].kind {
+        .Text | .Bytes | .CText | .Char | .RBracket | .Question => false
+        .Number | .True | .False => i > 1 && p.tokens[i - 2].kind is .Dot
+        _ => true
     }
-}
-
-/// Whether the braces at `open` are a pattern's fields wherever the body's `{` stands. Names alone
-/// don't tell: the commas between them go away when the braces break.
-@overflow(wrap)
-pub fn Parser.fields_tell(p: Parser, open: u64) -> bool {
-    let i = open + 1
-    while p.tokens[i].kind is .Comma || p.tokens[i].kind.is_name() {
-        i += 1
-    }
-    p.tokens[i].kind is .Colon | .Range
 }
 
 /// Whether the parser stands directly in an `if` condition, `deeper` levels down.
@@ -371,28 +351,31 @@ pub fn Parser.in_condition(p: Parser, deeper: u64) -> bool {
 pub enum BraceShape {
     /// `{ a: .. }`, `{ a, .. }` or `{ .. }`.
     Fields
-    /// `{ a }` or lines of single names.
+    /// `{ a }`, lines of single names or `{}`.
     Names
     Other
 }
 
+/// `spliced` says that a quote's `..$x` may stand there.
 @overflow(wrap)
-pub fn Parser.brace_shape(p: Parser, open: u64) -> BraceShape {
+pub fn Parser.brace_shape(p: Parser, open: u64, spliced: bool) -> BraceShape {
     let i = open + 1
-    if p.tokens[i].kind is .RBrace {
-        return .Other
-    }
     loop {
-        if p.tokens[i].kind is .RBrace {
+        let k = p.tokens[i].kind
+        if k is .RBrace {
             return .Names
         }
-        if p.tokens[i].kind is .Range {
-            return .Fields
+        let next = p.tokens[i + 1]
+        if k is .Range {
+            return if spliced || p.quotes == 0 || !(next.kind is .Dollar) {
+                .Fields
+            } else {
+                .Other
+            }
         }
-        if !p.tokens[i].kind.is_name() {
+        if !k.is_name() || next.kind is .Colon && p.tokens[i + 2].kind is .Colon {
             return .Other
         }
-        let next = p.tokens[i + 1]
         if next.kind is .Comma | .Colon {
             return .Fields
         }

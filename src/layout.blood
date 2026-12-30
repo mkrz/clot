@@ -195,15 +195,19 @@ pub struct Parser {
     last_less: u64 = 0
     /// Braces with a pattern's fields around the cursor.
     patterns: u64 = 0
-    /// The token behind a header's pattern that ends in braces with names alone or nothing. Only a
-    /// `{` on the same line tells those from the body.
+    /// The token behind braces in a header that hold only names or nothing. Only a `{` on the same
+    /// line tells those from the body.
     bare_fields: u64 = 0
-    /// The token behind the last pattern in a header.
-    pattern_end: u64 = 0
+    /// The `{` of a body that would read as fields if it shared a line with what stands before it.
+    body_below: u64 = 0
+    /// The end of braces with names whose separators have to stay, as they tell fields from a body.
+    names_end: u64 = 0
     /// Width at the end of the last pattern's first alternative, 0 if it has only one.
     alternative: u64 = 0
     /// Whether the parser stands directly in an `if` condition, by expression depth.
     condition: u64 = 0
+    /// Whether that condition starts with braces that it tests, which makes more braces fields.
+    prefers_fields: bool = false
     /// The operator chain of an `if`, `while` or `match` header that the body's `{` still closes.
     header: Option<Group> = .None
     /// The line that ends with the body's `{`.
@@ -236,9 +240,11 @@ pub fn Parser.start(mut p: Parser) {
     p.patterns = 0
     p.last_less = 0
     p.bare_fields = 0
-    p.pattern_end = 0
+    p.body_below = 0
+    p.names_end = 0
     p.alternative = 0
     p.condition = 0
+    p.prefers_fields = false
     p.header = .None
     p.line_head = .None
 }
