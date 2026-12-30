@@ -52,11 +52,12 @@ blood build --release -o target/clot
 **Before**
 
 ```blood
-pub fn triage(patient:str,bpm:u64,systolic:u64,diastolic:u64)->Reading{
-if bpm==0{return Reading{patient,bpm:0,stable:false};}
+pub fn triage(patient:str,systolic:u64,diastolic:u64)->Reading needs{Monitor}fails{NoPulse,Unplugged}{
+let bpm=Monitor.pulse(patient)?;
+if bpm==0{fail NoPulse{patient};}
 let stable=bpm>=50&&bpm<=110&&systolic<140&&diastolic<90;
 Reading{
-patient,bpm,stable,
+bpm,stable,
 }
 }
 ```
@@ -64,18 +65,16 @@ patient,bpm,stable,
 **After** (`clot --stdin`)
 
 ```blood
-pub fn triage(
-    patient: str,
-    bpm: u64,
-    systolic: u64,
-    diastolic: u64,
-) -> Reading {
+pub fn triage(patient: str, systolic: u64, diastolic: u64) -> Reading
+    needs { Monitor }
+    fails { NoPulse, Unplugged }
+{
+    let bpm = Monitor.pulse(patient)?
     if bpm == 0 {
-        return Reading { patient, bpm: 0, stable: false }
+        fail NoPulse { patient }
     }
     let stable = bpm >= 50 && bpm <= 110 && systolic < 140 && diastolic < 90
     Reading {
-        patient
         bpm
         stable
     }
@@ -84,10 +83,11 @@ pub fn triage(
 
 clot makes formatting choices so you don't have to argue about them:
 
-- Targets 80 columns and indents with four spaces by default.
+- Targets 100 columns and indents with four spaces by default.
 - Gives each statement its own line and drops redundant trailing semicolons.
 - Adds trailing commas when `(...)` or `[...]` break across lines; multiline `{...}` gets none.
-- Keeps a struct literal multiline when you put a newline after `{`, even if it would fit on one line.
+- Moves `needs` and `fails` to their own lines before it splits the parameters, so a search for `fn name` also finds the parameters and the result type.
+- Keeps a struct, an enum or a struct literal multiline when you put a newline after `{`. Without one, it stays on one line if it fits.
 - Preserves blank lines between statements and declarations, collapsing runs to at most one.
 - Keeps code in source order and leaves strings and comments intact (apart from stripping trailing spaces on comments).
 
@@ -152,7 +152,7 @@ Generate a starter config with `clot --init`:
 
 ```blood
 Clot {
-    line_width: 80
+    line_width: 100
     indent_width: 4
     use_tabs: false
     line_ending: .Lf
@@ -165,7 +165,7 @@ Any omitted setting keeps its default:
 
 | Setting | Default | Accepted values |
 | --- | --- | --- |
-| `line_width` | `80` | `20`–`400` columns |
+| `line_width` | `100` | `20`–`400` columns |
 | `indent_width` | `4` | `1`–`8` |
 | `use_tabs` | `false` | `true` or `false` |
 | `line_ending` | `.Lf` | `.Lf` or `.Crlf` |

@@ -7,7 +7,7 @@ namespace clot
 /// The style, as `clot.blood` sets it.
 @derive(Copy, Eq, Show)
 pub struct Style {
-    pub line_width: u64 = 80
+    pub line_width: u64 = 100
     pub indent_width: u64 = 4
     pub use_tabs: bool = false
     pub crlf: bool = false

@@ -161,7 +161,7 @@ pub struct Parser {
     breaks: u64 = 0
     /// Whether the line scanner may take whole lines, and what fits on one.
     scans: bool = true
-    line_width: u64 = 80
+    line_width: u64 = 100
     /// The shape of the last argument that the scanner took.
     line_shape: Shape = .Open
     /// Blocks and bodies around the current token.

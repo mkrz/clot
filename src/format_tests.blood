@@ -276,6 +276,12 @@ test "a block or list behind an operator opens there and isn't indented twice" {
     )?
 }
 
+test "a line holds 100 characters by default" {
+    let call = "fn f() { g(${"a".repeat(42)}, ${"b".repeat(42)}) }\n"
+    assert formatted(call, Style {})? == call
+    assert formatted(call.replace("bbb", "bbbb"), Style {})?.lines().len() > 1
+}
+
 test "a statement-level if always opens and a short value if stays inline" {
     assert_becomes(
         "fn f(a: u64) -> u64 { if a == 0 { return 1 }\nlet b = if a > 2 { 3 } else { 4 }\nb }",

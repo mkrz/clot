@@ -212,7 +212,7 @@ priv fn parent_end(path: str, end: u64) -> u64 {
 /// The text `clot --init` writes.
 pub const FIRST_CONFIG: str = """
     Clot {
-        line_width: 80
+        line_width: 100
         indent_width: 4
         use_tabs: false
         line_ending: .Lf
