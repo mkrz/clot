@@ -323,6 +323,89 @@ test "an arm's value that ends in a block after an operator is laid out as a who
     )?.contains("b => row\n            ?? { some_value }\n")
 }
 
+test "a long test breaks before is and never inside a short pattern" {
+    assert_becomes(
+        "fn f() { if copy_bytes(mut heap, destination, source, at, from, count, limit)? is .Some(next) { g() } }",
+        """
+        fn f() {
+            if copy_bytes(mut heap, destination, source, at, from, count, limit)?
+                is .Some(next)
+            {
+                g()
+            }
+        }
+
+        """,
+    )?
+    assert_becomes(
+        "fn f() { if op is .Inputs | .Tostream | .Fromstream | .Repeat | .Combinations | .Recurse | .Paths { g() } }",
+        """
+        fn f() {
+            if op is .Inputs | .Tostream | .Fromstream | .Repeat | .Combinations
+                | .Recurse | .Paths
+            {
+                g()
+            }
+        }
+
+        """,
+    )?
+}
+
+test "braces that a header could mistake for its body keep their line" {
+    let narrow = Style { line_width: 30 }
+    let empty = "fn f() { if scan(first, second, third)? is Option.None {} { g() } }"
+    assert formatted(empty, narrow)?.contains(")? is Option.None {} {\n")
+    let names = "fn f() { if scan(first, second, third)? is Pair { a, b } { g() } }"
+    assert !formatted(names, narrow)?.contains("\n        is ")
+    let literal = "fn f() { if Pair { at: 2, to: 3 } is Pair.Some.Long.Name(x) { g() } }"
+    assert !formatted(literal, narrow)?.contains("\n        is ")
+}
+
+test "short calls stay behind the bracket that a chain starts with" {
+    assert_becomes(
+        "fn f() { let a = Channel.config(first_argument, second_argument, third_argument)?.private().wait(1).open() }",
+        """
+        fn f() {
+            let a = Channel.config(
+                first_argument,
+                second_argument,
+                third_argument,
+            )?.private().wait(1).open()
+        }
+
+        """,
+    )?
+}
+
+test "short values fill their lines and a grid keeps its own" {
+    let narrow = Style { line_width: 30 }
+    assert formatted("const A: [str; 5] = [\"a\", \"bb\", \"ccc\", \"dddd\", \"e\"]", narrow)?
+        == """
+        const A: [str; 5] = [
+            "a", "bb", "ccc", "dddd",
+            "e",
+        ]
+
+        """
+    assert_stays("""
+        const A: [u8; 8] = [
+            // low
+            0, 1, 2,
+            // high
+            3, 4, 5, // odd
+            6, 7,
+        ]
+
+        """)?
+    // Eight values would fit on one line of the list, but the source has four.
+    let grid = "const A: [u8; 12] = [\n    0, 0, 0, 0,\n    0, 0, 1, 0,\n    0, 0, 0, 1,\n]\n"
+    assert formatted(grid, narrow)? == grid
+    // Longer names and other values get a line each.
+    assert formatted("const A: [str; 3] = [first_long_name, second_name, b]", narrow)?.lines().len()
+        == 5
+}
+
 test "a line holds 100 characters by default" {
     let call = "fn f() { g(${"a".repeat(42)}, ${"b".repeat(42)}) }\n"
     assert formatted(call, Style {})? == call

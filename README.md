@@ -87,6 +87,7 @@ clot makes formatting choices so you don't have to argue about them:
 - Gives each statement its own line and drops redundant trailing semicolons.
 - Adds trailing commas when `(...)` or `[...]` break across lines; multiline `{...}` gets none.
 - Moves `needs` and `fails` to their own lines before it splits the parameters, so a search for `fn name` also finds the parameters and the result type.
+- Fills lists of numbers and other short values. If the source lays them out as a grid, the grid stays.
 - Keeps a struct, an enum or a struct literal multiline when you put a newline after `{`. Without one, it stays on one line if it fits.
 - Preserves blank lines between statements and declarations, collapsing runs to at most one.
 - Keeps code in source order and leaves strings and comments intact (apart from stripping trailing spaces on comments).
