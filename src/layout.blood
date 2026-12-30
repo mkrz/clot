@@ -36,6 +36,10 @@ priv const GLUE_BRACE: u64 = 1 << 28
 /// If the rest doesn't fit but the right side can break in its own brackets: the width up to and
 /// with the opening one.
 priv const GLUE_HEAD_SHIFT: u64 = 29
+/// `SOFT_SPACE` before an `is`: how wide it is with its pattern, and up to the first bracket in
+/// that. If the pattern has to break anyway, it does so beside the value.
+priv const PATTERN_SHIFT: u64 = 45
+priv const PATTERN_HEAD_SHIFT: u64 = 54
 priv const HARD: u64 = 8 << 4
 /// Between statements and items: keeps one blank line.
 priv const HARD_ITEM: u64 = 10 << 4
@@ -143,8 +147,8 @@ pub struct Mark {
     width: u64
     breaks: u64
     slot_width: u64
-    /// For a dot, the group that closed right before it. For an `is`, the width at the end of its
-    /// pattern's first alternative if there are more.
+    /// For a dot, the group that closed right before it. For an `is`, its pattern: `width` at the
+    /// end of its first alternative if there are more, else `op` at its end.
     closed: Closed = Closed { op: 0, width: 0 }
 }
 
@@ -188,6 +192,9 @@ pub struct Parser {
     last_less: u64 = 0
     /// Braces with a pattern's fields around the cursor.
     patterns: u64 = 0
+    /// The token behind a header's pattern that ends in braces with names alone or nothing. Only a
+    /// `{` on the same line tells those from the body.
+    bare_fields: u64 = 0
     /// Width at the end of the last pattern's first alternative, 0 if it has only one.
     alternative: u64 = 0
     /// Whether the parser stands directly in an `if` condition, by expression depth.
@@ -223,6 +230,7 @@ pub fn Parser.start(mut p: Parser) {
     p.quotes = 0
     p.patterns = 0
     p.last_less = 0
+    p.bare_fields = 0
     p.alternative = 0
     p.condition = 0
     p.header = .None

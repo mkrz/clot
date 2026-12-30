@@ -256,7 +256,7 @@ pub fn Printer.gap(mut w: Printer, src: [u8], found: Lexed, step: u64, style: St
         return
     }
     if gap == FILL {
-        let row = step >> GLUE_HEAD_SHIFT
+        let row = (step >> GLUE_HEAD_SHIFT) & HEAD_MAX
         let ends_row = row != 0 && w.indent * style.indent_width + row <= style.line_width
         if !ends_row && w.column + ((step >> FILL_SHIFT) & FLAT_MAX) <= style.line_width {
             w.spaces = 1
@@ -271,6 +271,14 @@ pub fn Printer.gap(mut w: Printer, src: [u8], found: Lexed, step: u64, style: St
     {
         w.spaces = (gap >> 4) & 1
         w.column += w.spaces
+        return
+    }
+    if step >> PATTERN_SHIFT != 0
+        && !w.fits_below(w.indent, (step >> PATTERN_SHIFT) & SIDE_MAX, w.tail, style)
+        && w.column + (step >> PATTERN_HEAD_SHIFT) <= style.line_width
+    {
+        w.spaces = 1
+        w.column += 1
         return
     }
     w.new_line((gap == HARD_ITEM || gap == SOFT_ITEM) && t.gap >= BLANK_LINE && w.token > 0, style)
@@ -295,7 +303,7 @@ priv fn Printer.glued(mut w: Printer, step: u64, style: Style) -> bool {
     if rest != 0 && w.column + rest + w.tail <= style.line_width {
         return true
     }
-    let head = step >> GLUE_HEAD_SHIFT
+    let head = (step >> GLUE_HEAD_SHIFT) & HEAD_MAX
     if head == 0
         || w.column + head > style.line_width
         || rest != 0 && w.fits_below(w.indent, rest, w.tail, style)

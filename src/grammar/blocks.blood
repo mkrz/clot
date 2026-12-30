@@ -24,9 +24,16 @@ pub fn Parser.open_brace(mut p: Parser) fails { SyntaxError } {
     if p.header is .Some(g) {
         p.header = .None
         p.ops.push(OP_SHIFT | DEDENT)
-        p.gap = if stays { HARD } else { SOFT_SPACE }
+        let bare = p.bare_fields == p.pos
+        p.gap = if stays {
+            HARD
+        } else if bare {
+            SPACE
+        } else {
+            SOFT_SPACE
+        }
         p.take()
-        if !stays {
+        if !stays && !bare {
             p.ops[p.ops.len() - 1] |= GLUE_BRACE | 2 << FILL_SHIFT
         }
         p.close_with(g, 0, 0, 0)

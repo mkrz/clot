@@ -75,9 +75,13 @@ pub fn Parser.one_pattern(mut p: Parser, braces: bool) fails { SyntaxError } {
             p.pattern_path_end()?
         }
     }
-    if p.kind() is .LBrace && (braces || p.pattern_fields_follow()) {
+    if p.kind() is .LBrace && (braces || p.fields_follow(p.pos)) {
+        let tells = braces || p.fields_tell(p.pos)
         p.gap = SPACE
         p.pattern_fields()?
+        if !tells {
+            p.bare_fields = p.pos
+        }
     } else if p.kind() is .LParen && !p.on_new_line() {
         p.tuple_pattern(false)?
     }
@@ -253,26 +257,28 @@ pub fn Parser.pattern_fields(mut p: Parser) fails { SyntaxError } {
     p.close_with(g, 0, 0, 0)
 }
 
-/// Whether the `{` after `is Variant` holds its fields and isn't the body: the token after the
+/// Whether the `{` at `open`, after `is Variant`, holds its fields and isn't the body: the token after the
 /// matching `}` tells.
 @overflow(wrap)
-pub fn Parser.pattern_fields_follow(p: Parser) -> bool {
-    let after = p.tokens[p.pairs[p.pos].to_u64() + 1]
+pub fn Parser.fields_follow(p: Parser, open: u64) -> bool {
+    let after = p.tokens[p.pairs[open].to_u64() + 1]
     if after.kind is .AndAnd | .OrOr {
         return true
     }
-    let shape = p.brace_shape(p.pos)
+    let shape = p.brace_shape(open)
     if after.kind is .LBrace {
-        return !starts_line(after) || shape is .Fields || (shape is .Names && !p.on_new_line())
+        return !starts_line(after)
+            || shape is .Fields
+            || (shape is .Names && !starts_line(p.tokens[open]))
     }
     if after.kind is .Pipe {
-        return shape is .Fields | .Names
+        return shape is .Fields | .Names || p.tokens[open + 1].kind is .RBrace
     }
     after.kind is .Is && p.in_condition(1) && shape is .Fields | .Names
 }
 
-/// Whether an `is` at the cursor may start a line. In a header, a literal before it or braces in
-/// its pattern can only be told from the body while they share a line with what follows.
+/// Whether an `is` at the cursor may start a line. In a header, a literal before it or braces that
+/// end its pattern can only be told from the body while they share a line with what follows.
 @overflow(wrap)
 pub fn Parser.is_may_break(p: Parser, literals: bool) -> bool {
     if literals {
@@ -282,14 +288,34 @@ pub fn Parser.is_may_break(p: Parser, literals: bool) -> bool {
         return false
     }
     let i = p.pos + 1
-    while p.tokens[i].kind is .Dot || p.tokens[i].kind.is_member() {
+    loop {
+        // One alternative: a literal or a path, then what it holds.
+        while p.tokens[i].kind is .Dot | .Minus | .Number | .Char | .Text | .True | .False | .Wild
+            || p.tokens[i].kind.is_member()
+        {
+            i += 1
+        }
+        if p.tokens[i].kind is .LParen {
+            i = p.pairs[i].to_u64() + 1
+        } else if p.tokens[i].kind is .LBrace && p.fields_follow(i) {
+            let after = p.pairs[i].to_u64() + 1
+            if p.tokens[after].kind is .LBrace && !p.fields_tell(i) {
+                return false
+            }
+            i = after
+        }
+        if !(p.tokens[i].kind is .Pipe) {
+            return true
+        }
         i += 1
     }
-    if !(p.tokens[i].kind is .LBrace) {
-        return true
-    }
-    // Names alone don't tell: the commas between them go away when the braces break.
-    i += 1
+}
+
+/// Whether the braces at `open` are a pattern's fields wherever the body's `{` stands. Names alone
+/// don't tell: the commas between them go away when the braces break.
+@overflow(wrap)
+pub fn Parser.fields_tell(p: Parser, open: u64) -> bool {
+    let i = open + 1
     while p.tokens[i].kind is .Comma || p.tokens[i].kind.is_name() {
         i += 1
     }

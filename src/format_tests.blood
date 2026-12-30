@@ -356,6 +356,22 @@ test "braces that a header could mistake for its body keep their line" {
     let narrow = Style { line_width: 30 }
     let empty = "fn f() { if scan(first, second, third)? is Option.None {} { g() } }"
     assert formatted(empty, narrow)?.contains(")? is Option.None {} {\n")
+    let last = "fn f() { if choice is .A | .B {} { return 1 } }"
+    assert formatted(last, Style { line_width: 24 })?.contains("| .B {} {\n")
+    let behind = "fn f() { if enabled && choice is .B {} { return 1 } }"
+    assert formatted(behind, Style { line_width: 30 })?.contains("is .B {} {\n")
+    assert_stays("fn f() { a is .A {} | .B }\n")?
+    assert_stays("""
+        fn f() {
+            if a is .A {} | .B {
+                g()
+            }
+        }
+
+        """)?
+    // A body right behind a path is no part of the pattern.
+    let body = "fn f() { if very_long_choice is .Green { return true } }"
+    assert formatted(body, narrow)?.contains("very_long_choice\n        is .Green\n    {\n")
     let names = "fn f() { if scan(first, second, third)? is Pair { a, b } { g() } }"
     assert !formatted(names, narrow)?.contains("\n        is ")
     let literal = "fn f() { if Pair { at: 2, to: 3 } is Pair.Some.Long.Name(x) { g() } }"
@@ -376,6 +392,21 @@ test "short calls stay behind the bracket that a chain starts with" {
 
         """,
     )?
+}
+
+test "a line break that Blood needs before is stays, with alternatives too" {
+    assert_stays("""
+        fn f(defer: bool) -> bool {
+            defer
+                is true | false
+        }
+
+        """)?
+}
+
+test "a pattern that has to break does so beside the value" {
+    let source = "fn f(x: u8) -> (bool, bool) { (x is .Some(_), true) }"
+    assert formatted(source, Style { line_width: 20 })?.contains("        x is .Some(\n")
 }
 
 test "short values fill their lines and a grid keeps its own" {
@@ -401,6 +432,8 @@ test "short values fill their lines and a grid keeps its own" {
     // Eight values would fit on one line of the list, but the source has four.
     let grid = "const A: [u8; 12] = [\n    0, 0, 0, 0,\n    0, 0, 1, 0,\n    0, 0, 0, 1,\n]\n"
     assert formatted(grid, narrow)? == grid
+    assert_stays("const A: [u8; 4] = [\n    1, 2,\n    3, 4,\n]\n")?
+    let _ = formatted("fn f() { [.Alpha\n.Bravo\n.Charlie] }", Style { line_width: 24 })?
     // Longer names and other values get a line each.
     assert formatted("const A: [str; 3] = [first_long_name, second_name, b]", narrow)?.lines().len()
         == 5

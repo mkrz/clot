@@ -104,9 +104,10 @@ pub fn Parser.coalesced(mut p: Parser, within: Within) -> Shape fails { SyntaxEr
         let k = p.kind()
         if k is .Is && p.tests_pattern() {
             if p.is_may_break(literals) {
+                let at = p.pos
                 p.mark_operator(IS_LEVEL)
                 p.pattern(literals)?
-                p.marks[p.marks.len() - 1].closed.width = p.alternative
+                p.mark_pattern(at)
             } else {
                 p.take_operator()
                 p.gap = SPACE
@@ -849,6 +850,9 @@ pub fn Parser.list(mut p: Parser) fails { SyntaxError } {
     }
     let filling = p.filling(end)
     let g = p.open()
+    if filling.row != 0 {
+        p.breaks += 1
+    }
     p.ops.push(OP_SHIFT | INDENT)
     p.gap = SOFT
     let first = true
@@ -891,6 +895,13 @@ pub fn Parser.list(mut p: Parser) fails { SyntaxError } {
     p.expect(.RBracket, "`]`")?
     p.close_with(g, 0, 0, 0)
     p.body_width = head
+}
+
+/// Whether the token at `at` is a `.` that goes on with a path. On a new line, `.Name` is a value.
+@inline(always)
+@overflow(wrap)
+priv fn Parser.path_goes_on(p: Parser, at: u64) -> bool {
+    p.tokens[at].kind is .Dot && !(starts_line(p.tokens[at]) && p.tokens[at + 1].flags & UPPER != 0)
 }
 
 /// How a list fills its lines.
@@ -942,7 +953,7 @@ priv fn Parser.filling(p: Parser, end: u64) -> Filling {
             if k is .Dot {
                 i += 1
             }
-            while p.tokens[i].kind is .Word && p.tokens[i + 1].kind is .Dot && i + 2 < end {
+            while p.tokens[i].kind is .Word && i + 2 < end && p.path_goes_on(i + 1) {
                 i += 2
             }
             if !(p.tokens[i].kind is .Word | .Text | .True | .False) {

@@ -130,20 +130,69 @@ priv fn soften_operator(mut ops: Vec<u64>, m: Mark, width: u64, breaks: u64) {
     soften(mut ops, m.op, SOFT_SPACE | glue)
 }
 
-/// Lets the `is` at `marks[i]` start a line and, if its pattern has alternatives, puts it where the
+/// Notes how wide the pattern behind the last operator is, the `is` at token `at`.
+@overflow(wrap)
+pub fn Parser.mark_pattern(mut p: Parser, at: u64) {
+    let last = p.marks.len() - 1
+    if p.alternative != 0 {
+        p.marks[last].closed.width = p.alternative
+        return
+    }
+    let m = p.marks[last]
+    let i = at + 1
+    let head: u64 = 4
+    while i < p.pos {
+        head += (p.tokens[i].hi - p.tokens[i].lo).to_u64()
+        if p.tokens[i].kind is .LParen | .LBrace {
+            break
+        }
+        i += 1
+    }
+    if i < p.pos && !is_fixed(p.ops, m) {
+        let width = std.num.min(p.width - m.width, SIDE_MAX)
+        p.ops[m.op] |= width << PATTERN_SHIFT
+            | std.num.min(head + 1, SIDE_MAX) << PATTERN_HEAD_SHIFT
+    }
+}
+
+/// Lets the `is` at `marks[i]` start a line or, if its pattern has alternatives, puts it where the
 /// first of them fits. Returns the indent for its line, which ends before the pattern unless
 /// operators follow there.
 @overflow(wrap)
-priv fn Parser.soften_is(mut p: Parser, i: u64, to: u64) -> u64 {
+priv fn Parser.soften_is(mut p: Parser, i: u64, to: u64, width: u64, breaks: u64) -> u64 {
     let m = p.marks[i]
     if m.closed.width != 0 && !is_fixed(p.ops, m) {
-        p.ops[m.op] = OP_TOKEN | FILL | (m.closed.width - m.width) << FILL_SHIFT
+        soften(mut p.ops, m.op, FILL | (m.closed.width - m.width) << FILL_SHIFT)
+    } else {
+        soften_operator(mut p.ops, m, width, breaks)
     }
     if i + 1 < to && p.marks[i + 1].level > IS_LEVEL {
         return 0
     }
     p.ops[m.slot] = OP_SHIFT | DEDENT
     INDENT
+}
+
+/// Lets the operator at `marks[i]` start a line. Returns the indent that begins there and the one
+/// that the chain's end still has to undo; `open` is what it had to undo so far.
+@overflow(wrap)
+priv fn Parser.soften_mark(
+    mut p: Parser,
+    i: u64,
+    to: u64,
+    open: u64,
+    width: u64,
+    breaks: u64,
+) -> (u64, u64) {
+    let m = p.marks[i]
+    if m.level != IS_LEVEL {
+        soften_operator(mut p.ops, m, width, breaks)
+    } else if open == 0 && p.soften_is(i, to, width, breaks) != 0 {
+        return (INDENT, 0)
+    } else if open != 0 {
+        soften_operator(mut p.ops, m, width, breaks)
+    }
+    (if open == 0 { INDENT } else { 0 }, DEDENT)
 }
 
 /// Turns the chain since `start` into groups: one for its loosest operators and, inside each of
@@ -218,20 +267,18 @@ priv fn Parser.finish_level(
             m.width,
             m.breaks,
         )
-        soften_operator(mut p.ops, m, end_width, end_breaks)
-        if level == IS_LEVEL && open == 0 && p.soften_is(i, to) != 0 {
-            shift |= INDENT
-        } else if open == 0 {
-            shift |= INDENT
-            open = DEDENT
-        }
+        // A break that has to stay before the operator isn't one inside the operand behind it.
+        let fixed: u64 = if is_fixed(p.ops, m) { 1 } else { 0 }
+        let (indent, undo) = p.soften_mark(i, to, open, end_width, end_breaks)
+        shift |= indent
+        open = undo
         if shift != 0 {
             p.ops[m.op - 1] = OP_SHIFT | shift
         }
         segment = i + 1
         segment_slot = m.slot
         segment_width = m.slot_width
-        segment_breaks = m.breaks
+        segment_breaks = m.breaks + fixed
     }
     let shift = p.finish_operand(
         segment,
@@ -325,13 +372,11 @@ pub fn Parser.finish_operand(
         if m.level != level {
             continue
         }
-        soften_operator(mut p.ops, m, end_width, end_breaks)
-        if level == IS_LEVEL && open == 0 && p.soften_is(i, to) != 0 {
-            p.ops[m.op - 1] = OP_SHIFT | INDENT
-        } else if open == 0 {
-            p.ops[m.op - 1] = OP_SHIFT | INDENT
-            open = DEDENT
+        let (indent, undo) = p.soften_mark(i, to, open, end_width, end_breaks)
+        if indent != 0 {
+            p.ops[m.op - 1] = OP_SHIFT | indent
         }
+        open = undo
     }
     let flat = end_width - width
     p.ops[slot] = OP_OPEN
