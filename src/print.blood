@@ -41,6 +41,8 @@ pub struct Printer {
     check_only: bool = false
     column: u64 = 0
     indent: u64 = 0
+    /// The indent of the current line if it starts with a closing bracket.
+    closer: u64 = NO_CLOSER
     frames: Vec<Frame> = []
     mode: Mode = .Broken
     tail: u64 = 0
@@ -75,6 +77,7 @@ pub fn Printer.start(
     w.check_only = check_only
     w.column = 0
     w.indent = 0
+    w.closer = NO_CLOSER
     w.frames.clear()
     w.mode = .Broken
     w.tail = 0
@@ -86,6 +89,8 @@ pub fn Printer.start(
     w.line_ended = false
     w.overflowed = false
 }
+
+priv const NO_CLOSER: u64 = std.u32.MAX.to_u64()
 
 /// The smallest `gap` value with an empty line in it.
 priv const BLANK_LINE: u8 = GAP_BLANKS + 2
@@ -263,12 +268,35 @@ pub fn Printer.gap(
             return
         }
     }
+    if gap == SOFT_SPACE
+        && step >> FILL_SHIFT != 0
+        && w.closer != NO_CLOSER
+        && w.glued(step, style)
+    {
+        w.spaces = 1
+        w.column += 1
+        return
+    }
     w.new_line(
         (gap == HARD_ITEM || gap == SOFT_ITEM)
             && t.gap >= BLANK_LINE
             && w.token > 0,
         style,
     )
+    w.closer = if is_closer(t.kind) { w.indent } else { NO_CLOSER }
+}
+
+@inline(always)
+priv fn is_closer(k: Kind) -> bool { k is .RParen | .RBracket | .RBrace }
+
+/// Whether the rest of a chain stays on a line that starts with the closing bracket of the
+/// chain's own left side.
+@inline(never)
+@overflow(wrap)
+priv fn Printer.glued(w: Printer, step: u64, style: Style) -> bool {
+    let rest = (step >> FILL_SHIFT) & FLAT_MAX
+    let base = if step & GLUE_BRACE != 0 { w.closer } else { w.closer + 1 }
+    base == w.indent && w.column + rest + w.tail <= style.line_width
 }
 
 @inline(never)
@@ -321,6 +349,7 @@ pub fn Printer.gap_with_comments(
     w.indent = outer
     w.line_ended = false
     w.new_line(t.gap >= BLANK_LINE && !at_close, style)
+    w.closer = if is_closer(t.kind) { w.indent } else { NO_CLOSER }
 }
 
 /// Copies one token.
@@ -416,7 +445,9 @@ pub fn Printer.open(mut w: Printer, step: u64, next: u64, style: Style) {
         0
     }
     let flat = (step >> FLAT_SHIFT) & FLAT_MAX
-    w.mode = if step & GROUP_HARD == 0 && flat + tail <= left {
+    w.mode = if step & GROUP_CHAIN != 0 {
+        w.special_mode(step, next, flat + tail, left, style)
+    } else if step & GROUP_HARD == 0 && flat + tail <= left {
         .Flat
     } else if step & GROUP_HUG != 0
         && step >> HEAD_SHIFT <= left
@@ -431,6 +462,34 @@ pub fn Printer.open(mut w: Printer, step: u64, next: u64, style: Style) {
         .Broken
     }
     w.tail = tail
+}
+
+/// How to print a chain of one operator with a bracketed right side.
+@inline(never)
+@overflow(wrap)
+priv fn Printer.special_mode(
+    w: Printer,
+    step: u64,
+    next: u64,
+    width: u64,
+    left: u64,
+    style: Style,
+) -> Mode {
+    if step & GROUP_HARD == 0 && width <= left {
+        return .Flat
+    }
+    let below = (w.indent + 1) * style.indent_width
+        + ((next >> RIGHT_SHIFT) & FLAT_MAX)
+    if step & GROUP_HUG_LATE != 0 && below < style.line_width {
+        return .Broken
+    }
+    // Either the right side's bracket still fits, or the left side breaks and ends in one.
+    let head = (step >> HEAD_SHIFT) & HEAD_MAX
+    if head <= left || next >> LEFT_SHIFT > left {
+        .Hugged
+    } else {
+        .Broken
+    }
 }
 
 /// Prints the whole file. Afterwards `w.changed` says whether `w.out` differs from the source.

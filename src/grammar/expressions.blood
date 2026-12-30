@@ -120,6 +120,8 @@ pub fn Parser.coalesced(
         marks: p.marks.len()
     }
     let shape = p.operand(literals)?
+    let left = shape
+    let right = shape
     loop {
         let k = p.kind()
         if k is .Is && p.tests_pattern() {
@@ -127,6 +129,7 @@ pub fn Parser.coalesced(
             p.gap = SPACE
             p.pattern(literals)?
             shape = .Open
+            right = .Open
             continue
         }
         if k is .Catch && !p.on_new_line() && p.kind_at(1) is .LBrace {
@@ -134,6 +137,7 @@ pub fn Parser.coalesced(
             p.gap = SPACE
             p.arms(true)?
             shape = .Body
+            right = .Open
             continue
         }
         let level = operator_level(k)
@@ -152,11 +156,11 @@ pub fn Parser.coalesced(
         if ends_expression(p.kind()) || p.kind() is .End {
             fail p.expected("a value after the operator")
         }
-        let _ = p.operand(literals)?
+        right = p.operand(literals)?
         shape = .Open
     }
     if p.marks.len() > start.marks {
-        p.finish_chain(start, within is .Header)
+        p.finish_chain(start, within is .Header, left, right)
     }
     shape
 }

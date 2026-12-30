@@ -28,6 +28,10 @@ priv const SOFT_ITEM: u64 = 5 << 4
 /// upper bits hold how wide that one is.
 priv const FILL: u64 = 7 << 4
 priv const FILL_SHIFT: u64 = 8
+/// `SOFT_SPACE` before an operator or a header's `{`: on a line that starts with the bracket its
+/// left side ends in, it stays closed if the rest of the chain fits. The upper bits hold how wide
+/// that is. `GLUE_BRACE` tells the `{`, which stands one indent further out than the operators.
+priv const GLUE_BRACE: u64 = 1 << 28
 priv const HARD: u64 = 8 << 4
 /// Between statements and items: keeps one blank line.
 priv const HARD_ITEM: u64 = 10 << 4
@@ -72,6 +76,11 @@ priv const TAIL_SHIFT: u64 = 28
 priv const TAIL_MAX: u64 = (1 << 16) - 1
 priv const HEAD_SHIFT: u64 = 44
 priv const HEAD_MAX: u64 = (1 << 16) - 1
+/// With `GROUP_HUG`, a chain of one operator whose right side is a literal, a list or a block. The
+/// step after the opening one holds the width of both sides.
+priv const GROUP_CHAIN: u64 = 1 << 60
+priv const RIGHT_SHIFT: u64 = 16
+priv const LEFT_SHIFT: u64 = 36
 
 /// What an expression looks like from outside, for the brackets around it.
 @derive(Copy, Eq)

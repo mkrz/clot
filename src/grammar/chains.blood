@@ -84,7 +84,7 @@ pub fn Parser.mark_operator(mut p: Parser, level: u64) {
     let breaks = p.breaks
     let _ = p.slot()
     let op = p.ops.len()
-    let stays = p.operator_stays()
+    let stays = p.operator_stays() || p.tokens[p.pos].flags & HAS_COMMENT != 0
     if p.kind() is .Lt {
         p.last_less = p.pos
     }
@@ -111,11 +111,35 @@ priv fn soften(mut ops: Vec<u64>, op: u64, gap: u64) {
     ops[op] = (ops[op] & ~GAP_MASK) | gap
 }
 
+/// Whether the source's line break or a comment before the operator has to stay.
+@inline(always)
+priv fn is_fixed(ops: [u64], m: Mark) -> bool { ops[m.op] & GAP_MASK == HARD }
+
+/// Lets an operator start a line when its chain breaks. `width` and `breaks` are the chain's at
+/// its end: without a break in between, the operator may also stay behind a closing bracket.
+@inline(always)
+@overflow(wrap)
+priv fn soften_operator(mut ops: Vec<u64>, m: Mark, width: u64, breaks: u64) {
+    let rest = width - m.width
+    let glue = if is_fixed(ops, m) || breaks != m.breaks || rest > FLAT_MAX {
+        0
+    } else {
+        rest << FILL_SHIFT
+    }
+    soften(mut ops, m.op, SOFT_SPACE | glue)
+}
+
 /// Turns the chain since `start` into groups: one for its loosest operators and, inside each of
 /// their operands, one for the next looser ones. With `keep_open` the outer group stays open for
-/// the `{` of a header.
+/// the `{` of a header. `left` and `right` are the shapes of the first and the last operand.
 @overflow(wrap)
-pub fn Parser.finish_chain(mut p: Parser, start: ChainStart, keep_open: bool) {
+pub fn Parser.finish_chain(
+    mut p: Parser,
+    start: ChainStart,
+    keep_open: bool,
+    left: Shape,
+    right: Shape,
+) {
     let end = p.marks.len()
     let loosest = lowest_level(p.marks, start.marks, end, 0)
     let first: u64 = end
@@ -123,6 +147,12 @@ pub fn Parser.finish_chain(mut p: Parser, start: ChainStart, keep_open: bool) {
     let segment_slot = start.slot
     let segment_width = start.group.width
     let segment_breaks = start.group.breaks
+    if end == start.marks + 1 && !keep_open && right is .Body | .Closure {
+        p.finish_hug(start, left)
+        return
+    }
+    // The header's ` {` belongs to the rest of the line too.
+    let end_width = if keep_open { p.width + 2 } else { p.width }
     for i in start.marks..end {
         let m = p.marks[i]
         if m.level != loosest {
@@ -144,7 +174,7 @@ pub fn Parser.finish_chain(mut p: Parser, start: ChainStart, keep_open: bool) {
         if shift != 0 {
             p.ops[m.op - 1] = OP_SHIFT | shift
         }
-        soften(mut p.ops, m.op, SOFT_SPACE)
+        soften_operator(mut p.ops, m, end_width, p.breaks)
         segment = i + 1
         segment_slot = m.slot
         segment_width = m.slot_width
@@ -169,6 +199,40 @@ pub fn Parser.finish_chain(mut p: Parser, start: ChainStart, keep_open: bool) {
     } else {
         p.close(start.group)
     }
+}
+
+/// Finishes a chain of one operator whose right side can break inside its own brackets. It does so
+/// right behind the operator, unless the right side fits on the next line as a whole.
+@overflow(wrap)
+pub fn Parser.finish_hug(mut p: Parser, start: ChainStart, left: Shape) {
+    let m = p.marks[start.marks]
+    p.marks.truncate(start.marks)
+    let fixed = is_fixed(p.ops, m)
+    soften_operator(mut p.ops, m, p.width, p.breaks)
+    if fixed {
+        p.ops[m.op - 1] = OP_SHIFT | INDENT
+        p.close(start.group)
+        return
+    }
+    p.ops[m.op - 1] = OP_SHIFT | INDENT_ITEMS
+    p.ops.push(OP_SHIFT | DEDENT_ITEMS)
+    // A chain of calls that broke at its dots ends in no bracket of its own line.
+    let closes = left is .Call | .Body | .Closure
+        && p.ops[m.op - 2] != OP_SHIFT | CLOSE | DEDENT
+    let left_width = if !closes {
+        0
+    } else if m.breaks != start.group.breaks {
+        FLAT_MAX
+    } else {
+        std.num.min(m.width - start.group.width, FLAT_MAX)
+    }
+    let right_width = std.num.min(p.width - m.width, FLAT_MAX)
+    p.ops[start.slot] = OP_NONE
+        | right_width << RIGHT_SHIFT
+        | left_width << LEFT_SHIFT
+    let late = if p.breaks == m.breaks { GROUP_HUG_LATE } else { 0 }
+    let head = p.body_width - start.group.width
+    p.close_with(start.group, 0, GROUP_HUG | GROUP_CHAIN | late, head)
 }
 
 /// The lowest level among `marks[from..to]` above `above`; 0 if there is none.
@@ -206,7 +270,7 @@ pub fn Parser.finish_operand(
         if m.level == level {
             p.ops[m.op - 1] = OP_SHIFT | indent
             indent = 0
-            soften(mut p.ops, m.op, SOFT_SPACE)
+            soften_operator(mut p.ops, m, end_width, end_breaks)
         }
     }
     let flat = end_width - width

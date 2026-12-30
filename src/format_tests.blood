@@ -33,8 +33,9 @@ priv fn formatted(source: str, style: Style) -> str fails { SyntaxError } {
     result
 }
 
+/// 80 columns, so the examples stay short.
 priv fn assert_becomes(source: str, wanted: str) fails { SyntaxError } {
-    let result = formatted(source, Style {})?
+    let result = formatted(source, Style { line_width: 80 })?
     assert result == wanted
 }
 
@@ -70,6 +71,81 @@ test "parameters break one per line with a trailing comma" {
             move key: Vec<u8>,
             move value: Vec<u8>,
         ) -> Option<Vec<u8>> { x }
+
+        """,
+    )?
+}
+
+test "an operator stays behind the bracket its left side ends in" {
+    assert_becomes(
+        "fn f() { assert rows.filter_by(first_argument, second_argument, third_argument)?.len() == 1 }",
+        """
+        fn f() {
+            assert rows.filter_by(
+                first_argument,
+                second_argument,
+                third_argument,
+            )?.len() == 1
+        }
+
+        """,
+    )?
+    assert_becomes(
+        "fn f() { if is_allowed(first_argument, second_argument, third_argument, fourth_argument) && b { g() } }",
+        """
+        fn f() {
+            if is_allowed(
+                first_argument,
+                second_argument,
+                third_argument,
+                fourth_argument,
+            ) && b {
+                g()
+            }
+        }
+
+        """,
+    )?
+}
+
+test "a block or list behind an operator opens there and isn't indented twice" {
+    assert_becomes(
+        "fn f() { let a = saved.lookup(number) ?? { let b = 1; b } }",
+        """
+        fn f() {
+            let a = saved.lookup(number) ?? {
+                let b = 1
+                b
+            }
+        }
+
+        """,
+    )?
+    // What fits on the next line as a whole goes there.
+    assert_becomes(
+        "fn f() { assert outcomes_of_the_first_run == [.Done, .Refused, .Done, .Refused, .Done] }",
+        """
+        fn f() {
+            assert outcomes_of_the_first_run
+                == [.Done, .Refused, .Done, .Refused, .Done]
+        }
+
+        """,
+    )?
+    assert_becomes(
+        "fn f() { let a = saved.lookup(first_argument, second_argument, third_argument, fourth) ?? { g(); b } }",
+        """
+        fn f() {
+            let a = saved.lookup(
+                first_argument,
+                second_argument,
+                third_argument,
+                fourth,
+            ) ?? {
+                g()
+                b
+            }
+        }
 
         """,
     )?
@@ -375,14 +451,13 @@ test "type arguments without a call keep the line's end behind them" {
 }
 
 test "an operator after an arm's block goes on with it" {
-    assert_stays("""
+    assert_becomes("fn f() { match a { b => { c; d }\n!= e } }", """
         fn f() {
             match a {
                 b => {
                     c
                     d
-                }
-                    != e
+                } != e
             }
         }
 
@@ -423,7 +498,7 @@ test "numbers around a dot never join" {
 
 test "a chain never breaks before an upper-case call" {
     let source = "fn f() { s.LongMethodName().LongMethodName().LongMethodName().LongMethodName().LongName() }"
-    assert formatted(source, Style {})?.lines().len() == 3
+    assert formatted(source, Style { line_width: 80 })?.lines().len() == 3
 }
 
 test "a short number list breaks the same way twice" {
