@@ -868,7 +868,8 @@ pub fn Parser.list(mut p: Parser) fails { SyntaxError } {
         p.item_end(.RBracket, false)?
         if numbers {
             if !first {
-                p.set_fill(op, width)
+                // The last number gets a comma that only a broken list counts.
+                p.set_fill(op, if p.kind() is .RBracket { width - 1 } else { width })
             }
             if p.gap == SOFT_ITEM {
                 p.gap = FILL
@@ -950,11 +951,16 @@ pub fn Parser.literal(mut p: Parser) fails { SyntaxError } {
     }
     p.ops.push(OP_SHIFT | INDENT)
     p.gap = SOFT_SPACE
+    let texts = p.odd_lines.len()
     while !(p.kind() is .RBrace) {
         if !p.on_new_line() || !(p.scan(.Field) is .Line) {
             p.literal_field()?
         }
         p.field_end()?
+    }
+    if p.odd_lines.len() > texts {
+        // Text over several lines never shares a line with the braces.
+        p.breaks += 1
     }
     p.ops.push(OP_SHIFT | DEDENT)
     p.gap_before_close(SOFT_SPACE)

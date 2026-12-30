@@ -111,10 +111,46 @@ pub fn Parser.mark_operator(mut p: Parser, level: u64, start: Group) {
 priv fn Parser.first_closed(p: Parser, op: u64) -> Closed {
     for c in p.closed {
         if c.op > op {
+            if p.hugs_more() {
+                break
+            }
             return c
         }
     }
     Closed { op: 0, width: 0 }
+}
+
+/// Whether the last brackets before the cursor could hug a call with something behind it, as in
+/// `a(b(c).d)`. The line that closes them starts with more than brackets then. Only the tokens
+/// count, so the answer stays the same once the code is laid out.
+@overflow(wrap)
+priv fn Parser.hugs_more(p: Parser) -> bool {
+    let i = p.pos - 1
+    while !is_closer(p.tokens[i].kind) {
+        if i == 0 || p.tokens[i].kind is .Comma | .LParen | .LBracket | .LBrace {
+            // The group has no brackets of its own.
+            return true
+        }
+        i -= 1
+    }
+    let last: Kind = .End
+    while is_closer(p.tokens[i].kind) || p.tokens[i].kind is .Question | .Comma {
+        // A comma here is the one behind the last item, which comes and goes with the layout.
+        if is_closer(p.tokens[i].kind) {
+            last = p.tokens[i].kind
+        }
+        i -= 1
+    }
+    if last is .RBracket | .RBrace {
+        return false
+    }
+    while !(p.tokens[i].kind is .Comma | .LParen | .LBracket | .LBrace) {
+        if is_closer(p.tokens[i].kind) {
+            return true
+        }
+        i -= 1
+    }
+    false
 }
 
 /// Lets a taken token start a line when its group breaks.

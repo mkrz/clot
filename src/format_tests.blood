@@ -282,11 +282,24 @@ test "a right side never opens behind a line that is too long for it" {
     )?.contains("    ).really_long_field\n        == [")
     let two = "fn f() { really_long_name.total(total(a) ?? row)?.total(b || a < c || row) || match a { b => c } }"
     assert formatted(two, Style { line_width: 40 })?.contains(" || row)\n        || match a {")
+    // The outer call hugs the inner one, so more than brackets starts the last line.
+    let nested = "fn f() { assert make(inner(one, two).really_long_field) == [one, two, three, four] }"
+    assert formatted(
+        nested,
+        Style { line_width: 25 },
+    )?.contains("    ).really_long_field)\n        == [")
+}
+
+test "the comma behind the last number counts" {
+    let source = "fn f() { assert values == [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10] }"
+    assert formatted(source, Style { line_width: 40 })?.contains(" 8, 9,\n        10,\n")
 }
 
 test "text over several lines opens the body around it and behind it" {
     let struct_with_text = "struct S { text: str = \"\"\"\n    a\n    \"\"\", field: u64 }"
     assert formatted(struct_with_text, Style {})?.contains("\"\"\"\n    field: u64\n}")
+    let literal = "fn f() { g(X { text: \"\"\"\n    a\n    \"\"\", field: 1 }) }"
+    assert formatted(literal, Style {})?.contains("\"\"\"\n        field: 1\n    })")
     let default_text = "fn f(text: str = \"\"\"\n    a\n    \"\"\") -> u64 { b }"
     assert formatted(default_text, Style {})?.ends_with(" {\n    b\n}\n")
 }
