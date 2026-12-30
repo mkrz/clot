@@ -24,13 +24,14 @@ priv const SOFT: u64 = 2 << 4
 priv const SOFT_SPACE: u64 = 3 << 4
 /// Between two items of a group: like `SOFT_SPACE`, and a broken group keeps one blank line.
 priv const SOFT_ITEM: u64 = 5 << 4
-/// Between numbers and `|` alternatives: breaks only when the next one doesn't fit. The step's
-/// upper bits hold how wide that one is.
+/// Between short list items and `|` alternatives: breaks only when the next one doesn't fit. The
+/// step's upper bits hold how wide that one is and, where a line of a grid starts, how wide the
+/// widest line is: if that fits, the grid keeps its lines.
 priv const FILL: u64 = 7 << 4
 priv const FILL_SHIFT: u64 = 8
-/// `SOFT_SPACE` before an operator or a header's `{`: on a line that starts with the bracket its
-/// left side ends in, it stays closed if the rest of the chain fits. The upper bits hold how wide
-/// that is. `GLUE_BRACE` tells the `{`, which stands one indent further out than the operators.
+/// `SOFT` before a `.call()` and `SOFT_SPACE` before an operator or a header's `{`: on a line that
+/// starts with the bracket its left side ends in, it stays closed if the rest of the chain fits.
+/// The upper bits hold how wide that is. `GLUE_BRACE` tells the `{`, which stands one indent further out than the operators.
 priv const GLUE_BRACE: u64 = 1 << 28
 /// If the rest doesn't fit but the right side can break in its own brackets: the width up to and
 /// with the opening one.
@@ -272,6 +273,11 @@ pub fn Parser.settle(mut p: Parser, last: u64) {
 @overflow(wrap)
 priv fn set_tail(mut ops: Vec<u64>, c: Closed, width: u64, last: u64) {
     let tail = width - c.width
+    if ops[c.op] & OP_MASK != OP_OPEN {
+        // The last alternative of a pattern: what follows it has to fit too.
+        ops[c.op] += std.num.min(tail, TAIL_MAX) << FILL_SHIFT
+        return
+    }
     let kept = ops[c.op] & ~((TAIL_MAX << TAIL_SHIFT) | GROUP_LAST)
     ops[c.op] = kept | last | (if tail < TAIL_MAX { tail } else { TAIL_MAX }) << TAIL_SHIFT
 }

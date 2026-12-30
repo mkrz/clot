@@ -429,19 +429,8 @@ priv fn Steps.type_at(mut s: Steps, place: u64) {
 priv fn build_steps() -> [u32; 96600] {
     let s = Steps { table: [0; 96600] }
     for place in [
-        STATEMENT,
-        HEADER,
-        HEADER_END,
-        ITEM,
-        FIELD,
-        GUARD,
-        CALL,
-        GROUP,
-        LIST,
-        INDEX,
-        INDEX_END,
-        LITERAL,
-        UPDATE,
+        STATEMENT, HEADER, HEADER_END, ITEM, FIELD, GUARD, CALL, GROUP, LIST, INDEX, INDEX_END,
+        LITERAL, UPDATE,
     ] {
         s.expression(place)
     }

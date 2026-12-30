@@ -256,19 +256,21 @@ pub fn Printer.gap(mut w: Printer, src: [u8], found: Lexed, step: u64, style: St
         return
     }
     if gap == FILL {
-        if w.column + (step >> FILL_SHIFT) <= style.line_width {
+        let row = step >> GLUE_HEAD_SHIFT
+        let ends_row = row != 0 && w.indent * style.indent_width + row <= style.line_width
+        if !ends_row && w.column + ((step >> FILL_SHIFT) & FLAT_MAX) <= style.line_width {
             w.spaces = 1
             w.column += 1
             return
         }
     }
-    if gap == SOFT_SPACE
+    if gap <= SOFT_SPACE
         && step >> FILL_SHIFT != 0
         && w.closer != NO_CLOSER
         && w.glued(step, style)
     {
-        w.spaces = 1
-        w.column += 1
+        w.spaces = (gap >> 4) & 1
+        w.column += w.spaces
         return
     }
     w.new_line((gap == HARD_ITEM || gap == SOFT_ITEM) && t.gap >= BLANK_LINE && w.token > 0, style)
@@ -278,7 +280,7 @@ pub fn Printer.gap(mut w: Printer, src: [u8], found: Lexed, step: u64, style: St
 @inline(always)
 priv fn is_closer(k: Kind) -> bool { k is .RParen | .RBracket | .RBrace }
 
-/// Whether an operator stays on a line that starts with the closing bracket of its own left side:
+/// Whether an operator or a `.call()` stays on a line that starts with the closing bracket of its own left side:
 /// if the rest of the chain fits there or, for a right side in brackets, if those can open there.
 @inline(never)
 @overflow(wrap)

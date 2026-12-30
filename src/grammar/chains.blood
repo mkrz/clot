@@ -349,7 +349,10 @@ pub fn Parser.finish_calls(mut p: Parser, g: Group, from: u64, plain_head: bool)
         p.ops[p.dots[first].op - 1] = OP_SHIFT | INDENT
         for i in first..end {
             let dot = p.dots[i]
-            soften(mut p.ops, dot.op, SOFT)
+            // Behind a closing bracket the rest of the chain may stay on the line, like an operator.
+            let rest = p.width - dot.width
+            let glue = if p.breaks == dot.breaks && rest <= FLAT_MAX { rest } else { 0 }
+            soften(mut p.ops, dot.op, SOFT | glue << FILL_SHIFT)
             if dot.closed.op != 0 {
                 // The arguments of the call before it end their line at this dot.
                 set_tail(mut p.ops, dot.closed, dot.width, 0)

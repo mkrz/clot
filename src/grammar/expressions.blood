@@ -847,7 +847,7 @@ pub fn Parser.list(mut p: Parser) fails { SyntaxError } {
         p.body_width = head
         return
     }
-    let numbers = p.only_numbers(end)
+    let filling = p.filling(end)
     let g = p.open()
     p.ops.push(OP_SHIFT | INDENT)
     p.gap = SOFT
@@ -855,10 +855,11 @@ pub fn Parser.list(mut p: Parser) fails { SyntaxError } {
     while !(p.kind() is .RBracket) {
         let op = p.ops.len()
         let width = p.width
+        let starts_row = filling.row != 0 && p.on_new_line()
         if p.kind() is .Range {
             p.take()
             p.splice()?
-        } else if numbers || !p.on_new_line() || p.scan(.ListItem) is .Unknown {
+        } else if filling.fills || !p.on_new_line() || p.scan(.ListItem) is .Unknown {
             let _ = p.expr()?
         }
         if first && p.kind() is .Semi {
@@ -871,7 +872,10 @@ pub fn Parser.list(mut p: Parser) fails { SyntaxError } {
             break
         }
         p.item_end(.RBracket, false)?
-        if numbers {
+        if filling.fills {
+            if starts_row && !first {
+                p.ops[op] |= filling.row << GLUE_HEAD_SHIFT
+            }
             if !first {
                 // The last number gets a comma that only a broken list counts.
                 p.set_fill(op, if p.kind() is .RBracket { width - 1 } else { width })
@@ -889,21 +893,88 @@ pub fn Parser.list(mut p: Parser) fails { SyntaxError } {
     p.body_width = head
 }
 
+/// How a list fills its lines.
+@derive(Copy)
+priv struct Filling {
+    fills: bool
+    /// The widest line if the source has the same number of items on every line, else 0. Such a
+    /// grid keeps its lines.
+    row: u64 = 0
+}
+
+/// Whether the list up to the bracket at `end` holds only short values: mostly numbers, or names,
+/// strings and numbers of at most ten characters.
 @overflow(wrap)
-pub fn Parser.only_numbers(p: Parser, end: u64) -> bool {
-    let count: u64 = 0
+priv fn Parser.filling(p: Parser, end: u64) -> Filling {
+    let no = Filling { fills: false }
     let i = p.pos
+    let count: u64 = 0
+    let numbers: u64 = 0
+    let long = false
+    // Items and width of the current line, and what the lines before it had.
+    let items: u64 = 0
+    let width: u64 = 0
+    let per_row: u64 = 0
+    let widest: u64 = 0
+    let grid = true
     while i < end {
-        let t = p.tokens[i]
-        if !(t.kind is .Number | .Comma | .Minus | .Char) || t.flags & HAS_COMMENT != 0 {
-            return false
+        if i > p.pos && starts_line(p.tokens[i]) {
+            if per_row == 0 {
+                per_row = items
+            }
+            grid = grid && items == per_row
+            widest = std.num.max(widest, width)
+            items = 0
+            width = 0
         }
-        if t.kind is .Number | .Char {
-            count += 1
+        let first = i
+        if p.tokens[i].kind is .Minus {
+            // On a new line without a comma before it, only a tight `-` starts a value.
+            if i > p.pos && !(p.tokens[i - 1].kind is .Comma) && !p.tokens[i + 1].touches() {
+                return no
+            }
+            i += 1
         }
+        let k = p.tokens[i].kind
+        if k is .Number | .Char {
+            numbers += 1
+        } else if k is .Dot | .Word | .Text | .True | .False {
+            if k is .Dot {
+                i += 1
+            }
+            while p.tokens[i].kind is .Word && p.tokens[i + 1].kind is .Dot && i + 2 < end {
+                i += 2
+            }
+            if !(p.tokens[i].kind is .Word | .Text | .True | .False) {
+                return no
+            }
+        } else {
+            return no
+        }
+        if p.tokens[i].flags & ODD != 0 {
+            return no
+        }
+        let size: u64 = 0
+        for t in p.tokens[first..i + 1] {
+            size += (t.hi - t.lo).to_u64()
+        }
+        long = long || size > 10 && !(k is .Number | .Char)
+        count += 1
+        items += 1
+        width += size + 2
         i += 1
+        if i < end && p.tokens[i].kind is .Comma {
+            i += 1
+        } else if i < end && !starts_line(p.tokens[i]) {
+            return no
+        }
     }
-    count >= 3
+    if count < 3 || long && numbers * 2 < count {
+        return no
+    }
+    grid = grid && per_row > 1 && items <= per_row
+    // Every line ends in a comma, without the space after it.
+    Filling { fills: true, row: if grid { std.num.max(widest, width) - 1 } else { 0 } }
 }
 
 /// `for x in xs if y` after a list's item.

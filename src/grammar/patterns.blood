@@ -15,15 +15,17 @@ pub fn Parser.pattern(mut p: Parser, braces: bool) fails { SyntaxError } {
     let alternative = if p.kind() is .Pipe { p.width } else { 0 }
     if alternative != 0 {
         p.ops.push(OP_SHIFT | INDENT)
+        let last: u64 = 0
         while p.kind() is .Pipe {
-            let op = p.ops.len()
+            last = p.ops.len()
             let width = p.width
             p.gap = FILL
             p.take_then_space()
             p.one_pattern(braces)?
-            p.set_fill(op, width)
+            p.set_fill(last, width)
         }
         p.close_with(g, DEDENT, 0, 0)
+        p.closed.push(Closed { op: last, width: p.width })
     }
     p.alternative = alternative
     p.leave()
