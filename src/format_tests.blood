@@ -391,6 +391,23 @@ test "braces that a header could mistake for its body keep their line" {
     assert !formatted(literal, narrow)?.contains("\n        is ")
 }
 
+test "a pattern that breaks below its value keeps the indent of its is" {
+    assert_becomes(
+        "fn f() { let ok = a_long_value_that_fills_nearly_all_of_this_line_already_here is Entry { first_field_name: a, second_field_name: b, third_field_name: c } }",
+        """
+        fn f() {
+            let ok = a_long_value_that_fills_nearly_all_of_this_line_already_here
+                is Entry {
+                    first_field_name: a
+                    second_field_name: b
+                    third_field_name: c
+                }
+        }
+
+        """,
+    )?
+}
+
 test "short calls stay behind the bracket that a chain starts with" {
     assert_becomes(
         "fn f() { let a = Channel.config(first_argument, second_argument, third_argument)?.private().wait(1).open() }",

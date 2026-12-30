@@ -135,7 +135,7 @@ priv fn soften_operator(mut ops: Vec<u64>, m: Mark, width: u64, breaks: u64) {
 @overflow(wrap)
 pub fn Parser.mark_pattern(mut p: Parser, at: u64) {
     let last = p.marks.len() - 1
-    p.marks[last].closed.width = p.alternative
+    p.marks[last].closed = Closed { op: p.slot(), width: p.alternative }
     let m = p.marks[last]
     let i = at + 1
     // ` is `, the path and the bracket.
@@ -166,7 +166,8 @@ priv fn Parser.soften_is(mut p: Parser, i: u64, to: u64, width: u64, breaks: u64
     if i + 1 < to && p.marks[i + 1].level > IS_LEVEL {
         return 0
     }
-    p.ops[m.slot] = OP_SHIFT | DEDENT
+    p.ops[m.slot] = OP_SHIFT | PATTERN_START
+    p.ops[m.closed.op] = OP_SHIFT | PATTERN_END
     INDENT
 }
 

@@ -12,7 +12,7 @@ pub const HELP: str = """
 
     Options:
       --check         Change nothing; exit with 1 if a file needs formatting
-      --stdin         Format standard input to standard output
+      --stdin, -      Format standard input to standard output
       --init          Write a clot.blood with the defaults
       --config PATH   Use this config for all files
       --threads N     Use N threads (default: one per CPU)

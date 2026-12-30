@@ -69,6 +69,9 @@ priv const INDENT_ITEMS: u64 = 1 << 7
 priv const DEDENT_ITEMS: u64 = 1 << 8
 /// A signature starts on this line.
 priv const SIGNATURE: u64 = 1 << 9
+/// Around the pattern of an `is`: it keeps the indent of the `is` if that starts its line.
+priv const PATTERN_START: u64 = 1 << 10
+priv const PATTERN_END: u64 = 1 << 11
 priv const LAST_SHIFT: u64 = 16
 
 /// `OP_OPEN`: the group holds a line break already.
@@ -147,8 +150,8 @@ pub struct Mark {
     width: u64
     breaks: u64
     slot_width: u64
-    /// For a dot, the group that closed right before it. For an `is`, its pattern: `width` at the
-    /// end of its first alternative if there are more, else `op` at its end.
+    /// For a dot, the group that closed right before it. For an `is`, the free step
+    /// behind its pattern and the width at the end of the first alternative, 0 if it's the only one.
     closed: Closed = Closed { op: 0, width: 0 }
 }
 

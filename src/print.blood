@@ -44,6 +44,10 @@ pub struct Printer {
     /// Line breaks so far, text over several lines counted once, and that count where the last signature began.
     lines: u64 = 0
     signature: u64 = 0
+    /// The token that starts the current line, and whether the pattern around the cursor stands
+    /// behind an `is` that does.
+    first: u64 = 0
+    hangs: bool = false
     /// The indent of the current line if it starts with a closing bracket.
     closer: u64 = NO_CLOSER
     frames: Vec<Frame> = []
@@ -76,6 +80,8 @@ pub fn Printer.start(mut w: Printer, src_len: u64, start: u64, check_only: bool)
     w.column = 0
     w.indent = 0
     w.lines = 0
+    w.first = 0
+    w.hangs = false
     w.signature = 0
     w.closer = NO_CLOSER
     w.frames.clear()
@@ -227,6 +233,7 @@ pub fn Printer.put(
 @overflow(wrap)
 pub fn Printer.new_line(mut w: Printer, blank: bool, style: Style) {
     w.lines += 1
+    w.first = w.token
     w.breaks = if blank { 2 } else { 1 }
     w.spaces = w.indent * style.indent_width
     w.column = w.spaces
@@ -457,6 +464,22 @@ pub fn Printer.open(mut w: Printer, step: u64, next: u64, style: Style) {
     w.tail = tail
 }
 
+@inline(never)
+@overflow(wrap)
+priv fn Printer.special_shift(mut w: Printer, step: u64) {
+    if step & SIGNATURE != 0 {
+        w.signature = w.lines
+    } else if step & PATTERN_START != 0 {
+        w.hangs = w.first + 1 == w.token
+        if !w.hangs {
+            w.indent -= 1
+        }
+    } else if w.hangs {
+        w.hangs = false
+        w.indent -= 1
+    }
+}
+
 /// How to print a function's body, or a chain of one operator with a bracketed right side.
 @inline(never)
 @overflow(wrap)
@@ -517,8 +540,8 @@ pub fn Printer.print(mut w: Printer, src: [u8], n: u64, found: Lexed, ops: [u64]
                 if step & INDENT != 0 {
                     w.indent += 1
                 }
-                if step & SIGNATURE != 0 {
-                    w.signature = w.lines
+                if step & (SIGNATURE | PATTERN_START | PATTERN_END) != 0 {
+                    w.special_shift(step)
                 }
                 if step & (INDENT_ITEMS | DEDENT_ITEMS) != 0 && !(w.mode is .Hugged) {
                     w.indent = if step & INDENT_ITEMS != 0 { w.indent + 1 } else { w.indent - 1 }
