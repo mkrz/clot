@@ -378,6 +378,8 @@ test "braces that a header could mistake for its body keep their line" {
     // A `;` that goes away must not turn the body into fields, nor a comma the fields into a body.
     let body_with_end = "fn f() {\nif a is .None\n{ b; }\n{ 3 }\n}"
     assert formatted(body_with_end, narrow)?.contains("\n    {\n        b\n    }\n    { 3 }\n")
+    let beside = body_with_end.replace("\n{ b; }", " { b; }")
+    assert formatted(beside, narrow)? == formatted(body_with_end, narrow)?
     let fields_below = "fn f() {\nif a is .A // note\n{ x, }\n{ b }\n{ 3 }\n}"
     assert formatted(fields_below, Style {})?.contains("{ x } {\n")
     // A body right behind a path is no part of the pattern.

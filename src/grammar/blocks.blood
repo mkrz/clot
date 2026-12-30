@@ -20,7 +20,7 @@ pub fn Parser.open_brace(mut p: Parser) fails { SyntaxError } {
         fail p.expected("`{`")
     }
     // `if try {` would read the braces as the operand of `try`.
-    let stays = p.on_new_line() && (p.after_head_name() || p.body_looks_like_fields())
+    let stays = p.on_new_line() && p.after_head_name() || p.body_looks_like_fields()
     if p.header is .Some(g) {
         p.header = .None
         p.ops.push(OP_SHIFT | DEDENT)
