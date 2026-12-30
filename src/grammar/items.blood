@@ -230,7 +230,20 @@ pub fn Parser.line_field_end(mut p: Parser) fails { SyntaxError } {
     p.gap = HARD_ITEM
 }
 
+/// Whether the braces at the cursor hold something that starts on their own line. As in a literal,
+/// the first line break decides: without it, the body stays on the line if it fits.
+@overflow(wrap)
+pub fn Parser.starts_inline(p: Parser) -> bool {
+    p.kind() is .LBrace
+        && !(p.kind_at(1) is .RBrace)
+        && !starts_line(p.tokens[p.pos + 1])
+}
+
 pub fn Parser.fields(mut p: Parser) fails { SyntaxError } {
+    if p.starts_inline() {
+        p.gap = SPACE
+        return p.variant_fields()?
+    }
     if !p.open_body("the fields")? {
         return
     }
@@ -256,22 +269,42 @@ pub fn Parser.field(mut p: Parser) fails { SyntaxError } {
 }
 
 pub fn Parser.variants(mut p: Parser) fails { SyntaxError } {
+    if p.starts_inline() {
+        p.gap = SPACE
+        p.take()
+        let g = p.open()
+        p.ops.push(OP_SHIFT | INDENT)
+        p.gap = SOFT_SPACE
+        while !(p.kind() is .RBrace) {
+            p.variant()?
+            p.field_end()?
+        }
+        p.ops.push(OP_SHIFT | DEDENT)
+        p.gap_before_close(SOFT_SPACE)
+        p.take()
+        p.close_with(g, 0, 0, 0)
+        return
+    }
     if !p.open_body("the variants")? {
         return
     }
     while !(p.kind() is .RBrace) {
-        p.attributes(false)?
-        p.visibility()
-        p.name()?
-        if p.kind() is .LParen {
-            p.type_list(.LParen, .RParen)?
-        } else if p.kind() is .LBrace {
-            p.gap = SPACE
-            p.variant_fields()?
-        }
+        p.variant()?
         p.line_field_end()?
     }
     p.close_body()
+}
+
+pub fn Parser.variant(mut p: Parser) fails { SyntaxError } {
+    p.attributes(false)?
+    p.visibility()
+    p.name()?
+    if p.kind() is .LParen {
+        p.type_list(.LParen, .RParen)?
+    } else if p.kind() is .LBrace {
+        p.gap = SPACE
+        p.variant_fields()?
+    }
 }
 
 pub fn Parser.variant_fields(mut p: Parser) fails { SyntaxError } {

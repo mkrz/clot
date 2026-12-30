@@ -168,6 +168,39 @@ test "a clause list breaks only if its own line is too long" {
         """
 }
 
+test "a struct or enum written on one line stays there if it fits" {
+    assert_stays("""
+        struct Slot { index: u64, term: u64 }
+        enum Role { Follower, Candidate(u64), Leader { term: u64 } }
+
+        """)?
+    assert_stays("""
+        struct Slot {
+            index: u64
+            term: u64
+        }
+
+        """)?
+    assert_becomes(
+        "struct Entry{first: std.bytes.Bytes,second: std.bytes.Bytes,third_field: Option<u64>}",
+        """
+        struct Entry {
+            first: std.bytes.Bytes
+            second: std.bytes.Bytes
+            third_field: Option<u64>
+        }
+
+        """,
+    )?
+    assert_becomes("enum Role { Follower // waits\n, Leader }", """
+        enum Role {
+            Follower // waits
+            Leader
+        }
+
+        """)?
+}
+
 test "an operator stays behind the bracket its left side ends in" {
     assert_becomes(
         "fn f() { assert rows.filter_by(first_argument, second_argument, third_argument)?.len() == 1 }",
