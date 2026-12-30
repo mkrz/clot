@@ -237,7 +237,7 @@ pub fn Parser.starts_inline(p: Parser) -> bool {
 pub fn Parser.fields(mut p: Parser) fails { SyntaxError } {
     if p.starts_inline() {
         p.gap = SPACE
-        return p.variant_fields()?
+        return p.inline_body(false)?
     }
     if !p.open_body("the fields")? {
         return
@@ -266,19 +266,7 @@ pub fn Parser.field(mut p: Parser) fails { SyntaxError } {
 pub fn Parser.variants(mut p: Parser) fails { SyntaxError } {
     if p.starts_inline() {
         p.gap = SPACE
-        p.take()
-        let g = p.open()
-        p.ops.push(OP_SHIFT | INDENT)
-        p.gap = SOFT_SPACE
-        while !(p.kind() is .RBrace) {
-            p.variant()?
-            p.field_end()?
-        }
-        p.ops.push(OP_SHIFT | DEDENT)
-        p.gap_before_close(SOFT_SPACE)
-        p.take()
-        p.close_with(g, 0, 0, 0)
-        return
+        return p.inline_body(true)?
     }
     if !p.open_body("the variants")? {
         return
@@ -298,11 +286,13 @@ pub fn Parser.variant(mut p: Parser) fails { SyntaxError } {
         p.type_list(.LParen, .RParen)?
     } else if p.kind() is .LBrace {
         p.gap = SPACE
-        p.variant_fields()?
+        p.inline_body(false)?
     }
 }
 
-pub fn Parser.variant_fields(mut p: Parser) fails { SyntaxError } {
+/// Fields or variants in braces that stay on the line if they fit.
+@overflow(wrap)
+pub fn Parser.inline_body(mut p: Parser, variants: bool) fails { SyntaxError } {
     p.take()
     if p.kind() is .RBrace {
         p.take()
@@ -311,9 +301,18 @@ pub fn Parser.variant_fields(mut p: Parser) fails { SyntaxError } {
     let g = p.open()
     p.ops.push(OP_SHIFT | INDENT)
     p.gap = SOFT_SPACE
+    let texts = p.odd_lines.len()
     while !(p.kind() is .RBrace) {
-        p.field()?
+        if variants {
+            p.variant()?
+        } else {
+            p.field()?
+        }
         p.field_end()?
+    }
+    if p.odd_lines.len() > texts {
+        // Text over several lines never shares a line with the braces.
+        p.breaks += 1
     }
     p.ops.push(OP_SHIFT | DEDENT)
     p.gap_before_close(SOFT_SPACE)
