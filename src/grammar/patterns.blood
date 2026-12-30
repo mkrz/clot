@@ -39,14 +39,24 @@ pub fn Parser.one_pattern(mut p: Parser, braces: bool) fails { SyntaxError } {
 }
 
 /// Whether the `{` at the cursor opens a body that would read as the fields of the pattern before
-/// it if they shared a line: names alone, and another `{` on the line after it.
+/// it if they shared a line: names alone, and another `{` on the line after it. The `;` between
+/// the names don't count, because they go away.
 @overflow(wrap)
 pub fn Parser.body_looks_like_fields(p: Parser) -> bool {
-    let after = p.tokens[p.pairs[p.pos].to_u64() + 1]
-    p.pattern_end == p.pos
-        && after.kind is .LBrace
-        && starts_line(after)
-        && p.brace_shape(p.pos) is .Names
+    let end = p.pairs[p.pos].to_u64()
+    let after = p.tokens[end + 1]
+    if p.pattern_end != p.pos
+        || p.bare_fields == p.pos
+        || !(after.kind is .LBrace)
+        || !starts_line(after)
+    {
+        return false
+    }
+    let i = p.pos + 1
+    while p.tokens[i].kind is .Semi || p.tokens[i].kind.is_name() {
+        i += 1
+    }
+    i == end && i > p.pos + 1
 }
 
 priv fn Parser.path_pattern(mut p: Parser, braces: bool) fails { SyntaxError } {
