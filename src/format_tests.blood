@@ -472,6 +472,52 @@ test "a spliced name makes a record wherever Blood reads one" {
     assert formatted(long, Style { line_width: 60 })?.contains("$$record_type {\n")
 }
 
+test "only a splice itself takes type arguments in a quote" {
+    assert_stays("fn f() {\n    quote {\n        $$make<u8>(x)\n    }\n}\n")?
+    assert_becomes("fn f() { quote { if $$make<u8>\n(x) { a } } }", """
+        fn f() {
+            quote {
+                if $$make<u8>(x) {
+                    a
+                }
+            }
+        }
+
+        """)?
+    assert_becomes("fn f() { quote { let q = $$t\n<b> // c\ny } }", """
+        fn f() {
+            quote {
+                let q = $$t
+                    < b
+                    > // c
+                    y
+            }
+        }
+
+        """)?
+    assert_stays("fn f() {\n    quote {\n        if f() < b > {\n            x\n            y\n        } is _ && a {}\n    }\n}\n")?
+}
+
+test "braces hug a lone computed splice that has to break anyway" {
+    let narrow = Style { line_width: 40 }
+    assert formatted(
+        "fn f() { quote { $$t { ..$$(schema.make_fields(arg, ctx)) } } }",
+        narrow,
+    )?.contains("$$t { ..$$(schema.make_fields(\n            arg,")
+}
+
+test "the spaces in the source never decide where a line breaks" {
+    let narrow = Style { line_width: 40 }
+    for source in [
+        "fn f() { if active && is_ready {} else if fallback { g() } }",
+        "fn f() { if a && can_process_events {} else {} }",
+        "fn f() {\n    assert aaaaaaaaaaaa && bbbbbbbbbbbbb;\n    {\n        g()\n    }\n}",
+    ] {
+        let wide = source.replace(" && ", "  &&  ")
+        assert formatted(source, narrow)? == formatted(wide, narrow)?
+    }
+}
+
 test "code inside a splice keeps no commas for the braces around it" {
     assert_becomes("fn f() { quote { if a is true && T { x, ..$$({\nT { y }\n}) } is _ {} } }", """
         fn f() {

@@ -45,26 +45,10 @@ pub fn Parser.open_brace(mut p: Parser) fails { SyntaxError } {
     }
     if p.line_head is .Some(line) {
         p.line_head = .None
-        p.end(line, p.empty_body_tail())
-    }
-}
-
-/// How many characters follow the `{` before the cursor on its line: `}` and an `else` behind it, or
-/// none if the body isn't empty.
-@overflow(wrap)
-priv fn Parser.empty_body_tail(p: Parser) -> u64 {
-    let close = p.tokens[p.pos]
-    if !(close.kind is .RBrace) || close.flags & HAS_COMMENT != 0 {
-        return 0
-    }
-    if !(p.kind_at(1) is .Else) {
-        1
-    } else if p.kind_at(2) is .If {
-        // `} else if`
-        9
-    } else {
-        // `} else {`
-        8
+        // What follows an empty body stands on the same line, so it decides with the header.
+        if !(p.kind() is .RBrace) {
+            p.end(line, 0)
+        }
     }
 }
 
@@ -152,7 +136,7 @@ pub fn Parser.statements(mut p: Parser) fails { SyntaxError } {
             p.statement = p.pos
             let line = p.begin()
             p.one_statement()?
-            p.end(line, 0)
+            p.end(line, p.separator_tail())
         }
         let ended = p.kind() is .Semi
         if ended {
@@ -168,11 +152,26 @@ pub fn Parser.statements(mut p: Parser) fails { SyntaxError } {
     }
 }
 
-/// Drops a `;`, unless the next line would then continue this one.
+/// Whether the separator at the cursor has to stay, as the next line would continue this one.
+@inline(always)
 @overflow(wrap)
+priv fn Parser.separator_stays(p: Parser) -> bool {
+    p.pos < p.names_end || !(p.kind_at(1) is .RBrace) && p.goes_on(p.pos + 1)
+}
+
+/// The width of the `;` or comma at the cursor if there is one that stays.
+@inline(always)
+priv fn Parser.separator_tail(p: Parser) -> u64 {
+    if p.kind() is .Semi | .Comma && p.separator_stays() {
+        1
+    } else {
+        0
+    }
+}
+
+/// Drops a `;`, unless the next line would then continue this one.
 pub fn Parser.semicolon(mut p: Parser) {
-    let next = p.pos + 1
-    if p.pos < p.names_end || !(p.tokens[next].kind is .RBrace) && p.goes_on(next) {
+    if p.separator_stays() {
         p.take()
     } else {
         p.drop_token()
@@ -396,7 +395,7 @@ pub fn Parser.arm(mut p: Parser) fails { SyntaxError } {
     }
     let value = p.begin()
     let _ = p.expr()?
-    p.end(value, 0)
+    p.end(value, p.separator_tail())
 }
 
 // Closures.

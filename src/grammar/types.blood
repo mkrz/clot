@@ -397,11 +397,11 @@ pub fn Parser.type_args_follow(p: Parser) -> bool {
 }
 
 /// Whether the `<` at the cursor, which starts a line, would open type arguments if it didn't.
-/// What comes after the `>` stands on the same line then.
+/// What comes after the `>` stands on the same line then, unless there is a comment in between.
 @overflow(wrap)
 pub fn Parser.joins_as_type_args(p: Parser) -> bool {
     let end = skip_type_args(p.tokens, p.pairs, p.pos, 0)
-    end != 0 && follows_type_args(p.tokens[end].kind)
+    end != 0 && (follows_type_args(p.tokens[end].kind) || p.tokens[end].flags & HAS_COMMENT != 0)
 }
 
 @inline(always)

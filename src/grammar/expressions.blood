@@ -287,7 +287,7 @@ pub fn Parser.attached(mut p: Parser, literals: bool) -> Shape fails { SyntaxErr
                     p.splice()?
                     shape = .Open
                     path = false
-                    base = .Splice
+                    base = .SpliceField
                     continue
                 }
                 if !p.kind().is_member() {
@@ -331,14 +331,21 @@ pub fn Parser.attached(mut p: Parser, literals: bool) -> Shape fails { SyntaxErr
             }
             .Pin => {
                 p.take()
+                path = false
                 base = .Other
             }
             .Lt => {
-                if !(path || p.quotes > 0) || !p.type_args_follow() {
+                if !(path || base is .Splice) || !p.type_args_follow() {
                     break
                 }
                 p.type_args()?
-                base = .Path
+                if path {
+                    base = .Path
+                } else {
+                    p.splice_call()?
+                    base = .Other
+                    shape = .Call
+                }
             }
             .Colon => {
                 if p.quotes == 0 || !(p.kind_at(1) is .Colon) {
@@ -347,7 +354,10 @@ pub fn Parser.attached(mut p: Parser, literals: bool) -> Shape fails { SyntaxErr
                 p.take()
                 p.take()
                 p.type_args()?
+                p.splice_call()?
+                path = false
                 base = .Other
+                shape = .Call
             }
             .LParen => {
                 if p.on_new_line() {
@@ -400,6 +410,14 @@ pub fn Parser.attached(mut p: Parser, literals: bool) -> Shape fails { SyntaxErr
     shape
 }
 
+/// The arguments behind a quote's `$x<T>` or `x::<T>`, which are always a call, even from the next line.
+priv fn Parser.splice_call(mut p: Parser) fails { SyntaxError } {
+    if !(p.kind() is .LParen) {
+        fail p.expected("`(`")
+    }
+    p.call_args()?
+}
+
 /// A line that starts with `.Name` or `.{` is a new value, not a field of the one before.
 @inline(always)
 pub fn Parser.starts_dot_literal(p: Parser) -> bool {
@@ -415,7 +433,7 @@ pub fn Parser.tests_literal(mut p: Parser, base: Base) -> bool {
     if !p.in_condition(0) {
         return false
     }
-    let splices: Splices = if base is .Field | .Splice { .Anywhere } else { .BehindNames }
+    let splices: Splices = if base is .Path { .BehindNames } else { .Anywhere }
     let end = p.pairs[p.pos].to_u64()
     let tested = p.tests_pattern(end + 1)
     let fits = match p.brace_shape(p.pos, splices) {
@@ -1153,6 +1171,13 @@ pub fn Parser.literal(mut p: Parser) fails { SyntaxError } {
         p.body_width = head
         return
     }
+    if p.quotes > 0
+        && p.kind() is .Range
+        && p.kind_at(2) is .LParen
+        && p.tokens[p.pairs[p.pos + 2].to_u64() + 1].kind is .RBrace
+    {
+        return p.lone_generator(head)?
+    }
     let g = p.open()
     if p.on_new_line() {
         p.breaks += 1
@@ -1174,6 +1199,30 @@ pub fn Parser.literal(mut p: Parser) fails { SyntaxError } {
     p.gap_before_close(SOFT_SPACE)
     p.take()
     p.close_with(g, 0, 0, 0)
+    p.body_width = head
+}
+
+/// `..$(..)` alone in a literal's braces, which hug it if it has to break anyway.
+@overflow(wrap)
+priv fn Parser.lone_generator(mut p: Parser, head: u64) fails { SyntaxError } {
+    let g = p.open()
+    if p.on_new_line() {
+        p.breaks += 1
+    }
+    let indent = p.ops.len()
+    p.ops.push(OP_NONE)
+    p.gap = SOFT_SPACE
+    p.flush_gap()
+    let width = p.width
+    p.take()
+    // Up to the `$(`.
+    let hug_width = p.width + 2 - g.width
+    p.splice()?
+    p.ops[indent] = OP_SHIFT | INDENT_ITEMS | (p.width - width) << LAST_SHIFT
+    p.ops.push(OP_SHIFT | DEDENT_ITEMS)
+    p.gap_before_close(SOFT_SPACE)
+    p.take()
+    p.close_with(g, 0, GROUP_HUG | GROUP_HUG_LATE, hug_width)
     p.body_width = head
 }
 
