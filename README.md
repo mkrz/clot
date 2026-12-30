@@ -95,9 +95,9 @@ clot makes formatting choices so you don't have to argue about them:
 
 | Task | blood-fmt 0.1.0 | clot, one core | clot, all cores |
 | --- | ---: | ---: | ---: |
-| Check unformatted code | 17.5 s | 2.0 s (8.9×) | 0.21 s (82×) |
-| Check formatted code | 6.9 s | 2.0 s (3.4×) | 0.22 s (32×) |
-| Format and write | 41.7 s | 4.0 s (10×) | 0.50 s (84×) |
+| Check unformatted code | 17.1 s | 1.9 s (9.2×) | 0.21 s (80×) |
+| Check formatted code | 6.8 s | 1.9 s (3.5×) | 0.22 s (31×) |
+| Format and write | 37.4 s | 3.3 s (11×) | 0.44 s (86×) |
 
 Median wall time on the [public Blood repository](https://github.com/anomalyco/blood): 6,248 files, 4.35 million lines, 218 MB, on a Threadripper 1920X with 20 threads. In the second row, each formatter checks its own output. In the last row, part of blood-fmt's time goes into flushing every file to disk, which clot leaves to the operating system. Run [tools/bench.sh](tools/bench.sh) to measure on your own codebase.
 
