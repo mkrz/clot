@@ -81,11 +81,13 @@ priv const TAIL_SHIFT: u64 = 28
 priv const TAIL_MAX: u64 = (1 << 16) - 1
 priv const HEAD_SHIFT: u64 = 44
 priv const HEAD_MAX: u64 = (1 << 16) - 1
-/// With `GROUP_HUG`, a chain of one operator whose right side is a literal, a list or a block. The
-/// step after the opening one holds the width of that side.
-priv const GROUP_CHAIN: u64 = 1 << 60
+/// With `GROUP_HUG`, a chain whose last operator has a literal, a list or a block on its right. No
+/// line is longer than `SIDE_MAX`, so the head's bits hold the head and the right side's width.
+priv const GROUP_CHAIN: u64 = 1 << 62
 /// A function's body: it opens if the signature spans lines.
-priv const GROUP_BODY: u64 = 1 << 61
+priv const GROUP_BODY: u64 = 1 << 63
+priv const RIGHT_SHIFT: u64 = 53
+priv const SIDE_MAX: u64 = (1 << 9) - 1
 
 /// What an expression looks like from outside, for the brackets around it.
 @derive(Copy, Eq)
@@ -140,7 +142,8 @@ pub struct Mark {
     width: u64
     breaks: u64
     slot_width: u64
-    /// For a dot, the group that closed right before it.
+    /// For a dot, the group that closed right before it. For an `is`, the width at the end of its
+    /// pattern's first alternative if there are more.
     closed: Closed = Closed { op: 0, width: 0 }
 }
 
@@ -184,6 +187,8 @@ pub struct Parser {
     last_less: u64 = 0
     /// Braces with a pattern's fields around the cursor.
     patterns: u64 = 0
+    /// Width at the end of the last pattern's first alternative, 0 if it has only one.
+    alternative: u64 = 0
     /// Whether the parser stands directly in an `if` condition, by expression depth.
     condition: u64 = 0
     /// The operator chain of an `if`, `while` or `match` header that the body's `{` still closes.
@@ -217,6 +222,7 @@ pub fn Parser.start(mut p: Parser) {
     p.quotes = 0
     p.patterns = 0
     p.last_less = 0
+    p.alternative = 0
     p.condition = 0
     p.header = .None
     p.line_head = .None

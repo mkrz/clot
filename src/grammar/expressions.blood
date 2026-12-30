@@ -103,9 +103,15 @@ pub fn Parser.coalesced(mut p: Parser, within: Within) -> Shape fails { SyntaxEr
     loop {
         let k = p.kind()
         if k is .Is && p.tests_pattern() {
-            p.take_operator()
-            p.gap = SPACE
-            p.pattern(literals)?
+            if p.is_may_break(literals) {
+                p.mark_operator(IS_LEVEL)
+                p.pattern(literals)?
+                p.marks[p.marks.len() - 1].closed.width = p.alternative
+            } else {
+                p.take_operator()
+                p.gap = SPACE
+                p.pattern(literals)?
+            }
             shape = .Open
             right = .Open
             continue

@@ -12,7 +12,8 @@ pub fn Parser.pattern(mut p: Parser, braces: bool) fails { SyntaxError } {
         odd_lines: p.odd_lines.len()
     }
     p.one_pattern(braces)?
-    if p.kind() is .Pipe {
+    let alternative = if p.kind() is .Pipe { p.width } else { 0 }
+    if alternative != 0 {
         p.ops.push(OP_SHIFT | INDENT)
         while p.kind() is .Pipe {
             let op = p.ops.len()
@@ -24,6 +25,7 @@ pub fn Parser.pattern(mut p: Parser, braces: bool) fails { SyntaxError } {
         }
         p.close_with(g, DEDENT, 0, 0)
     }
+    p.alternative = alternative
     p.leave()
 }
 
@@ -265,6 +267,31 @@ pub fn Parser.pattern_fields_follow(p: Parser) -> bool {
         return shape is .Fields | .Names
     }
     after.kind is .Is && p.in_condition(1) && shape is .Fields | .Names
+}
+
+/// Whether an `is` at the cursor may start a line. In a header, a literal before it or braces in
+/// its pattern can only be told from the body while they share a line with what follows.
+@overflow(wrap)
+pub fn Parser.is_may_break(p: Parser, literals: bool) -> bool {
+    if literals {
+        return true
+    }
+    if p.tokens[p.pos - 1].kind is .RBrace {
+        return false
+    }
+    let i = p.pos + 1
+    while p.tokens[i].kind is .Dot || p.tokens[i].kind.is_member() {
+        i += 1
+    }
+    if !(p.tokens[i].kind is .LBrace) {
+        return true
+    }
+    // Names alone don't tell: the commas between them go away when the braces break.
+    i += 1
+    while p.tokens[i].kind is .Comma || p.tokens[i].kind.is_name() {
+        i += 1
+    }
+    p.tokens[i].kind is .Colon | .Range
 }
 
 /// Whether the parser stands directly in an `if` condition, `deeper` levels down.

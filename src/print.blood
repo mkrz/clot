@@ -430,7 +430,7 @@ pub fn Printer.open(mut w: Printer, step: u64, next: u64, style: Style) {
     let left = if style.line_width > w.column { style.line_width - w.column } else { 0 }
     let flat = (step >> FLAT_SHIFT) & FLAT_MAX
     w.mode = if step & (GROUP_CHAIN | GROUP_BODY) != 0 {
-        w.special_mode(step, next, flat, tail, left, style)
+        w.special_mode(step, flat, tail, left, style)
     } else if step & GROUP_HARD == 0 && flat + tail <= left {
         .Flat
     } else if step & GROUP_HUG != 0
@@ -453,7 +453,6 @@ pub fn Printer.open(mut w: Printer, step: u64, next: u64, style: Style) {
 priv fn Printer.special_mode(
     w: Printer,
     step: u64,
-    next: u64,
     flat: u64,
     tail: u64,
     left: u64,
@@ -468,10 +467,12 @@ priv fn Printer.special_mode(
     if step & GROUP_BODY != 0 {
         return .Broken
     }
-    if step & GROUP_HUG_LATE != 0 && w.fits_below(w.indent + 1, next >> LAST_SHIFT, tail, style) {
+    if step & GROUP_HUG_LATE != 0
+        && w.fits_below(w.indent + 1, (step >> RIGHT_SHIFT) & SIDE_MAX, tail, style)
+    {
         return .Broken
     }
-    if (step >> HEAD_SHIFT) & HEAD_MAX <= left {
+    if (step >> HEAD_SHIFT) & SIDE_MAX <= left {
         .Hugged
     } else {
         .Broken
