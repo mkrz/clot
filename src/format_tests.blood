@@ -266,6 +266,39 @@ test "a block or list behind an operator opens there and isn't indented twice" {
     )?
 }
 
+test "a right side goes below only with room for what follows it" {
+    let narrow = Style { line_width: 29 }
+    let source = "fn f(a: X) { let true = a == X { x: 1, y: 2 } else { return } }"
+    assert formatted(source, narrow)?.contains("let true = a == X {\n")
+    let exact = formatted("fn f() { some_value == [1, 2, 3, 4, 5] }", Style { line_width: 26 })?
+    assert exact == "fn f() {\n    some_value\n        == [1, 2, 3, 4, 5]\n}\n"
+}
+
+test "a right side never opens behind a line that is too long for it" {
+    let source = "fn f() { make(111, 222).really_long_field == [1, 2, 3, 4, 5, 6, 7] }"
+    assert formatted(
+        source,
+        Style { line_width: 25 },
+    )?.contains("    ).really_long_field\n        == [")
+    let two = "fn f() { really_long_name.total(total(a) ?? row)?.total(b || a < c || row) || match a { b => c } }"
+    assert formatted(two, Style { line_width: 40 })?.contains(" || row)\n        || match a {")
+}
+
+test "text over several lines opens the body around it and behind it" {
+    let struct_with_text = "struct S { text: str = \"\"\"\n    a\n    \"\"\", field: u64 }"
+    assert formatted(struct_with_text, Style {})?.contains("\"\"\"\n    field: u64\n}")
+    let default_text = "fn f(text: str = \"\"\"\n    a\n    \"\"\") -> u64 { b }"
+    assert formatted(default_text, Style {})?.ends_with(" {\n    b\n}\n")
+}
+
+test "an arm's value that ends in a block after an operator is laid out as a whole" {
+    let source = "fn f() { match a { b => row ?? {\nsome_value }, _ => c } }"
+    assert formatted(
+        source,
+        Style { line_width: 33 },
+    )?.contains("b => row\n            ?? { some_value }\n")
+}
+
 test "a line holds 100 characters by default" {
     let call = "fn f() { g(${"a".repeat(42)}, ${"b".repeat(42)}) }\n"
     assert formatted(call, Style {})? == call

@@ -41,7 +41,7 @@ pub struct Printer {
     check_only: bool = false
     column: u64 = 0
     indent: u64 = 0
-    /// Lines started so far, and that count where the last signature began.
+    /// Line breaks so far, text over several lines counted once, and that count where the last signature began.
     lines: u64 = 0
     signature: u64 = 0
     /// The indent of the current line if it starts with a closing bracket.
@@ -89,6 +89,9 @@ pub fn Printer.start(mut w: Printer, src_len: u64, start: u64, check_only: bool)
     w.line_ended = false
     w.overflowed = false
 }
+
+/// Room for the brackets that close together at the start of a line.
+priv const CLOSERS: u64 = 4
 
 priv const NO_CLOSER: u64 = std.u32.MAX.to_u64()
 
@@ -337,7 +340,12 @@ pub fn Printer.take(mut w: Printer, src: [u8], found: Lexed, style: Style) {
     } else {
         let odd = found.odd[w.odd]
         w.odd += 1
-        w.column = if odd.lines { odd.last.to_u64() } else { w.column + odd.first.to_u64() }
+        if odd.lines {
+            w.lines += 1
+            w.column = odd.last.to_u64()
+        } else {
+            w.column += odd.first.to_u64()
+        }
     }
 }
 
@@ -398,7 +406,7 @@ pub fn Printer.open(mut w: Printer, step: u64, next: u64, style: Style) {
     let left = if style.line_width > w.column { style.line_width - w.column } else { 0 }
     let flat = (step >> FLAT_SHIFT) & FLAT_MAX
     w.mode = if step & (GROUP_CHAIN | GROUP_BODY) != 0 {
-        w.special_mode(step, next, flat + tail, left, style)
+        w.special_mode(step, next, flat, tail, left, style)
     } else if step & GROUP_HARD == 0 && flat + tail <= left {
         .Flat
     } else if step & GROUP_HUG != 0
@@ -422,26 +430,31 @@ priv fn Printer.special_mode(
     w: Printer,
     step: u64,
     next: u64,
-    width: u64,
+    flat: u64,
+    tail: u64,
     left: u64,
     style: Style,
 ) -> Mode {
     if step & GROUP_BODY != 0 && w.lines != w.signature {
         return .Broken
     }
-    if step & GROUP_HARD == 0 && width <= left {
+    if step & GROUP_HARD == 0 && flat + tail <= left {
         return .Flat
     }
     if step & GROUP_BODY != 0 {
         return .Broken
     }
-    let below = (w.indent + 1) * style.indent_width + ((next >> RIGHT_SHIFT) & FLAT_MAX)
-    if step & GROUP_HUG_LATE != 0 && below < style.line_width {
+    let indent = w.indent * style.indent_width
+    // The space before the operator doesn't move to the next line with it.
+    let below = indent + style.indent_width + ((next >> RIGHT_SHIFT) & SIDE_MAX) - 1 + tail
+    if step & GROUP_HUG_LATE != 0 && below <= style.line_width {
         return .Broken
     }
-    // Either the right side's bracket still fits, or the left side breaks and ends in one.
+    // Either the right side's bracket still fits, or the left side breaks and leaves room for it.
     let head = (step >> HEAD_SHIFT) & HEAD_MAX
-    if head <= left || next >> LEFT_SHIFT > left {
+    let left_breaks = (next >> LEFT_SHIFT) & SIDE_MAX > left
+        && indent + CLOSERS + (next >> BETWEEN_SHIFT) <= style.line_width
+    if head <= left || left_breaks {
         .Hugged
     } else {
         .Broken

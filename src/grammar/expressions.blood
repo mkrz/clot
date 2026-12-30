@@ -131,7 +131,7 @@ pub fn Parser.coalesced(mut p: Parser, within: Within) -> Shape fails { SyntaxEr
                 level = 10
             }
         }
-        p.mark_operator(level)
+        p.mark_operator(level, start.group)
         if ends_expression(p.kind()) || p.kind() is .End {
             fail p.expected("a value after the operator")
         }

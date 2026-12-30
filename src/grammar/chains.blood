@@ -76,9 +76,10 @@ pub fn Parser.take_attached(mut p: Parser) {
 /// Notes that the operator at the cursor may start a line, then takes it.
 @inline(always)
 @overflow(wrap)
-pub fn Parser.mark_operator(mut p: Parser, level: u64) {
+pub fn Parser.mark_operator(mut p: Parser, level: u64, start: Group) {
     // Groups before the operator end their line here if the chain breaks. If it doesn't, they are
     // flat anyway.
+    let closed = p.first_closed(start.op)
     p.settle(0)
     let width = p.width
     let breaks = p.breaks
@@ -102,7 +103,18 @@ pub fn Parser.mark_operator(mut p: Parser, level: u64) {
     p.gap = SPACE
     p.flush_gap()
     let slot = p.slot()
-    p.marks.push(Mark { op, slot, level, width, breaks, slot_width: p.width })
+    p.marks.push(Mark { op, slot, level, width, breaks, slot_width: p.width, closed })
+}
+
+/// The first group behind step `op` that still waits for its tail.
+@inline(always)
+priv fn Parser.first_closed(p: Parser, op: u64) -> Closed {
+    for c in p.closed {
+        if c.op > op {
+            return c
+        }
+    }
+    Closed { op: 0, width: 0 }
 }
 
 /// Lets a taken token start a line when its group breaks.
@@ -214,20 +226,43 @@ pub fn Parser.finish_hug(mut p: Parser, start: ChainStart, left: Shape) {
     }
     p.ops[m.op - 1] = OP_SHIFT | INDENT_ITEMS
     p.ops.push(OP_SHIFT | DEDENT_ITEMS)
-    // A chain of calls that broke at its dots ends in no bracket of its own line.
-    let closes = left is .Call | .Body | .Closure && p.ops[m.op - 2] != OP_SHIFT | CLOSE | DEDENT
+    let texts = start.group.odd_lines
+    let holds_text = p.odd_lines.len() > texts && p.odd_lines[texts] <= m.width
+    let broken = m.breaks != start.group.breaks || holds_text
+    // Only the one group of the left side can break there. A chain of calls that broke at its dots
+    // ends in no bracket of its own line.
+    let closes = left is .Call | .Body | .Closure
+        && p.ops[m.op - 2] != OP_SHIFT | CLOSE | DEDENT
+        && !holds_text
+        && m.closed.op != 0
+        && first_group(p.ops, start.slot + 1, m.op) == m.closed.op
     let left_width = if !closes {
         0
-    } else if m.breaks != start.group.breaks {
-        FLAT_MAX
+    } else if broken {
+        SIDE_MAX
     } else {
-        std.num.min(m.width - start.group.width, FLAT_MAX)
+        std.num.min(m.width - start.group.width, SIDE_MAX)
     }
-    let right_width = std.num.min(p.width - m.width, FLAT_MAX)
-    p.ops[start.slot] = OP_NONE | right_width << RIGHT_SHIFT | left_width << LEFT_SHIFT
+    let right_width = std.num.min(p.width - m.width, SIDE_MAX)
+    let between = std.num.min(p.body_width - m.closed.width, SIDE_MAX)
+    p.ops[start.slot] = OP_NONE
+        | right_width << RIGHT_SHIFT
+        | left_width << LEFT_SHIFT
+        | between << BETWEEN_SHIFT
     let late = if p.breaks == m.breaks { GROUP_HUG_LATE } else { 0 }
-    let head = p.body_width - start.group.width
+    let head = if broken { HEAD_MAX } else { p.body_width - start.group.width }
     p.close_with(start.group, 0, GROUP_HUG | GROUP_CHAIN | late, head)
+}
+
+/// The first step in `from..to` that opens a group; 0 if there is none.
+@overflow(wrap)
+priv fn first_group(ops: [u64], from: u64, to: u64) -> u64 {
+    for i in from..to {
+        if ops[i] & OP_MASK == OP_OPEN {
+            return i
+        }
+    }
+    0
 }
 
 /// The lowest level among `marks[from..to]` above `above`; 0 if there is none.
