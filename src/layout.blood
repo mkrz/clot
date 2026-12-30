@@ -32,6 +32,9 @@ priv const FILL_SHIFT: u64 = 8
 /// left side ends in, it stays closed if the rest of the chain fits. The upper bits hold how wide
 /// that is. `GLUE_BRACE` tells the `{`, which stands one indent further out than the operators.
 priv const GLUE_BRACE: u64 = 1 << 28
+/// If the rest doesn't fit but the right side can break in its own brackets: the width up to and
+/// with the opening one.
+priv const GLUE_HEAD_SHIFT: u64 = 29
 priv const HARD: u64 = 8 << 4
 /// Between statements and items: keeps one blank line.
 priv const HARD_ITEM: u64 = 10 << 4
@@ -79,15 +82,10 @@ priv const TAIL_MAX: u64 = (1 << 16) - 1
 priv const HEAD_SHIFT: u64 = 44
 priv const HEAD_MAX: u64 = (1 << 16) - 1
 /// With `GROUP_HUG`, a chain of one operator whose right side is a literal, a list or a block. The
-/// step after the opening one holds the width of both sides and of what follows the bracket that the
-/// left side ends in, up to the one that opens on the right.
+/// step after the opening one holds the width of that side.
 priv const GROUP_CHAIN: u64 = 1 << 60
 /// A function's body: it opens if the signature spans lines.
 priv const GROUP_BODY: u64 = 1 << 61
-priv const RIGHT_SHIFT: u64 = 16
-priv const LEFT_SHIFT: u64 = 32
-priv const BETWEEN_SHIFT: u64 = 48
-priv const SIDE_MAX: u64 = (1 << 16) - 1
 
 /// What an expression looks like from outside, for the brackets around it.
 @derive(Copy, Eq)
@@ -142,8 +140,7 @@ pub struct Mark {
     width: u64
     breaks: u64
     slot_width: u64
-    /// For a dot, the group that closed right before it. For an operator, the first one on its left
-    /// side: if that side is too long, this is the one that breaks.
+    /// For a dot, the group that closed right before it.
     closed: Closed = Closed { op: 0, width: 0 }
 }
 

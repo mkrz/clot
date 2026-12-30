@@ -76,10 +76,9 @@ pub fn Parser.take_attached(mut p: Parser) {
 /// Notes that the operator at the cursor may start a line, then takes it.
 @inline(always)
 @overflow(wrap)
-pub fn Parser.mark_operator(mut p: Parser, level: u64, start: Group) {
+pub fn Parser.mark_operator(mut p: Parser, level: u64) {
     // Groups before the operator end their line here if the chain breaks. If it doesn't, they are
     // flat anyway.
-    let closed = p.first_closed(start.op)
     p.settle(0)
     let width = p.width
     let breaks = p.breaks
@@ -103,54 +102,7 @@ pub fn Parser.mark_operator(mut p: Parser, level: u64, start: Group) {
     p.gap = SPACE
     p.flush_gap()
     let slot = p.slot()
-    p.marks.push(Mark { op, slot, level, width, breaks, slot_width: p.width, closed })
-}
-
-/// The first group behind step `op` that still waits for its tail.
-@inline(always)
-priv fn Parser.first_closed(p: Parser, op: u64) -> Closed {
-    for c in p.closed {
-        if c.op > op {
-            if p.hugs_more() {
-                break
-            }
-            return c
-        }
-    }
-    Closed { op: 0, width: 0 }
-}
-
-/// Whether the last brackets before the cursor could hug a call with something behind it, as in
-/// `a(b(c).d)`. The line that closes them starts with more than brackets then. Only the tokens
-/// count, so the answer stays the same once the code is laid out.
-@overflow(wrap)
-priv fn Parser.hugs_more(p: Parser) -> bool {
-    let i = p.pos - 1
-    while !is_closer(p.tokens[i].kind) {
-        if i == 0 || p.tokens[i].kind is .Comma | .LParen | .LBracket | .LBrace {
-            // The group has no brackets of its own.
-            return true
-        }
-        i -= 1
-    }
-    let last: Kind = .End
-    while is_closer(p.tokens[i].kind) || p.tokens[i].kind is .Question | .Comma {
-        // A comma here is the one behind the last item, which comes and goes with the layout.
-        if is_closer(p.tokens[i].kind) {
-            last = p.tokens[i].kind
-        }
-        i -= 1
-    }
-    if last is .RBracket | .RBrace {
-        return false
-    }
-    while !(p.tokens[i].kind is .Comma | .LParen | .LBracket | .LBrace) {
-        if is_closer(p.tokens[i].kind) {
-            return true
-        }
-        i -= 1
-    }
-    false
+    p.marks.push(Mark { op, slot, level, width, breaks, slot_width: p.width })
 }
 
 /// Lets a taken token start a line when its group breaks.
@@ -177,15 +129,9 @@ priv fn soften_operator(mut ops: Vec<u64>, m: Mark, width: u64, breaks: u64) {
 
 /// Turns the chain since `start` into groups: one for its loosest operators and, inside each of
 /// their operands, one for the next looser ones. With `keep_open` the outer group stays open for
-/// the `{` of a header. `left` and `right` are the shapes of the first and the last operand.
+/// the `{` of a header. `right` is the shape of the last operand.
 @overflow(wrap)
-pub fn Parser.finish_chain(
-    mut p: Parser,
-    start: ChainStart,
-    keep_open: bool,
-    left: Shape,
-    right: Shape,
-) {
+pub fn Parser.finish_chain(mut p: Parser, start: ChainStart, keep_open: bool, right: Shape) {
     let end = p.marks.len()
     let loosest = lowest_level(p.marks, start.marks, end, 0)
     let first: u64 = end
@@ -194,7 +140,7 @@ pub fn Parser.finish_chain(
     let segment_width = start.group.width
     let segment_breaks = start.group.breaks
     if end == start.marks + 1 && !keep_open && right is .Body | .Closure {
-        p.finish_hug(start, left)
+        p.finish_hug(start)
         return
     }
     // The header's ` {` belongs to the rest of the line too.
@@ -248,9 +194,10 @@ pub fn Parser.finish_chain(
 }
 
 /// Finishes a chain of one operator whose right side can break inside its own brackets. It does so
-/// right behind the operator, unless the right side fits on the next line as a whole.
+/// right behind the operator, unless the right side fits on the next line as a whole. If the left
+/// side breaks, the printer decides that at the operator, where it knows how full the line is.
 @overflow(wrap)
-pub fn Parser.finish_hug(mut p: Parser, start: ChainStart, left: Shape) {
+pub fn Parser.finish_hug(mut p: Parser, start: ChainStart) {
     let m = p.marks[start.marks]
     p.marks.truncate(start.marks)
     let fixed = is_fixed(p.ops, m)
@@ -260,45 +207,19 @@ pub fn Parser.finish_hug(mut p: Parser, start: ChainStart, left: Shape) {
         p.close(start.group)
         return
     }
+    p.ops[m.op] |= std.num.min(p.body_width - m.width, HEAD_MAX) << GLUE_HEAD_SHIFT
     p.ops[m.op - 1] = OP_SHIFT | INDENT_ITEMS
     p.ops.push(OP_SHIFT | DEDENT_ITEMS)
+    p.ops[start.slot] = OP_NONE | std.num.min(p.width - m.width, FLAT_MAX) << LAST_SHIFT
     let texts = start.group.odd_lines
     let holds_text = p.odd_lines.len() > texts && p.odd_lines[texts] <= m.width
-    let broken = m.breaks != start.group.breaks || holds_text
-    // Only the one group of the left side can break there. A chain of calls that broke at its dots
-    // ends in no bracket of its own line.
-    let closes = left is .Call | .Body | .Closure
-        && p.ops[m.op - 2] != OP_SHIFT | CLOSE | DEDENT
-        && !holds_text
-        && m.closed.op != 0
-        && first_group(p.ops, start.slot + 1, m.op) == m.closed.op
-    let left_width = if !closes {
-        0
-    } else if broken {
-        SIDE_MAX
+    let head = if m.breaks != start.group.breaks || holds_text {
+        HEAD_MAX
     } else {
-        std.num.min(m.width - start.group.width, SIDE_MAX)
+        p.body_width - start.group.width
     }
-    let right_width = std.num.min(p.width - m.width, SIDE_MAX)
-    let between = std.num.min(p.body_width - m.closed.width, SIDE_MAX)
-    p.ops[start.slot] = OP_NONE
-        | right_width << RIGHT_SHIFT
-        | left_width << LEFT_SHIFT
-        | between << BETWEEN_SHIFT
     let late = if p.breaks == m.breaks { GROUP_HUG_LATE } else { 0 }
-    let head = if broken { HEAD_MAX } else { p.body_width - start.group.width }
     p.close_with(start.group, 0, GROUP_HUG | GROUP_CHAIN | late, head)
-}
-
-/// The first step in `from..to` that opens a group; 0 if there is none.
-@overflow(wrap)
-priv fn first_group(ops: [u64], from: u64, to: u64) -> u64 {
-    for i in from..to {
-        if ops[i] & OP_MASK == OP_OPEN {
-            return i
-        }
-    }
-    0
 }
 
 /// The lowest level among `marks[from..to]` above `above`; 0 if there is none.

@@ -99,7 +99,6 @@ pub fn Parser.coalesced(mut p: Parser, within: Within) -> Shape fails { SyntaxEr
         marks: p.marks.len()
     }
     let shape = p.operand(literals)?
-    let left = shape
     let right = shape
     loop {
         let k = p.kind()
@@ -131,7 +130,7 @@ pub fn Parser.coalesced(mut p: Parser, within: Within) -> Shape fails { SyntaxEr
                 level = 10
             }
         }
-        p.mark_operator(level, start.group)
+        p.mark_operator(level)
         if ends_expression(p.kind()) || p.kind() is .End {
             fail p.expected("a value after the operator")
         }
@@ -139,7 +138,7 @@ pub fn Parser.coalesced(mut p: Parser, within: Within) -> Shape fails { SyntaxEr
         shape = .Open
     }
     if p.marks.len() > start.marks {
-        p.finish_chain(start, within is .Header, left, right)
+        p.finish_chain(start, within is .Header, right)
     }
     shape
 }

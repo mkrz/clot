@@ -290,6 +290,17 @@ test "a right side never opens behind a line that is too long for it" {
     )?.contains("    ).really_long_field)\n        == [")
 }
 
+test "an operator goes behind a bracket only where the line has room" {
+    // A comma that goes away must not change the result.
+    let comma = "fn f() { assert load(key,).slice(start, finish) == [100, 200, 300, 400, 500, 600, 700] }"
+    let _ = formatted(comma, Style { line_width: 40 })?
+    let nested = "fn f() { assert parse(read(open(path, mode)?)?) == ExpectedResponse { a: 1, b: 2 } }"
+    for line in formatted(nested, Style { line_width: 30 })?.lines() {
+        assert line.len() <= 30
+    }
+    assert formatted("fn f() needs { S } {}", Style { line_width: 20 })?.lines().len() == 3
+}
+
 test "the comma behind the last number counts" {
     let source = "fn f() { assert values == [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10] }"
     assert formatted(source, Style { line_width: 40 })?.contains(" 8, 9,\n        10,\n")

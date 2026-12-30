@@ -30,6 +30,7 @@ pub fn Parser.file(mut p: Parser) fails { SyntaxError } {
         }
         p.gap = HARD_ITEM
     }
+    p.settle(0)
 }
 
 /// The end of a one-line item: a `;` that goes away, a new line, `}` or the end of the file.

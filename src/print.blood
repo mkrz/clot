@@ -90,9 +90,6 @@ pub fn Printer.start(mut w: Printer, src_len: u64, start: u64, check_only: bool)
     w.overflowed = false
 }
 
-/// Room for the brackets that close together at the start of a line.
-priv const CLOSERS: u64 = 4
-
 priv const NO_CLOSER: u64 = std.u32.MAX.to_u64()
 
 /// The smallest `gap` value with an empty line in it.
@@ -281,14 +278,40 @@ pub fn Printer.gap(mut w: Printer, src: [u8], found: Lexed, step: u64, style: St
 @inline(always)
 priv fn is_closer(k: Kind) -> bool { k is .RParen | .RBracket | .RBrace }
 
-/// Whether the rest of a chain stays on a line that starts with the closing bracket of the
-/// chain's own left side.
+/// Whether an operator stays on a line that starts with the closing bracket of its own left side:
+/// if the rest of the chain fits there or, for a right side in brackets, if those can open there.
 @inline(never)
 @overflow(wrap)
-priv fn Printer.glued(w: Printer, step: u64, style: Style) -> bool {
+priv fn Printer.glued(mut w: Printer, step: u64, style: Style) -> bool {
     let rest = (step >> FILL_SHIFT) & FLAT_MAX
-    let base = if step & GLUE_BRACE != 0 { w.closer } else { w.closer + 1 }
-    base == w.indent && w.column + rest + w.tail <= style.line_width
+    if step & GLUE_BRACE != 0 {
+        return w.closer == w.indent && w.column + rest + w.tail <= style.line_width
+    }
+    if w.closer + 1 != w.indent {
+        return false
+    }
+    if rest != 0 && w.column + rest + w.tail <= style.line_width {
+        return true
+    }
+    let head = step >> GLUE_HEAD_SHIFT
+    if head == 0
+        || w.column + head > style.line_width
+        || rest != 0 && w.fits_below(w.indent, rest, w.tail, style)
+    {
+        return false
+    }
+    // From here on the chain is like one that hugs its right side from the start.
+    w.mode = .Hugged
+    w.indent -= 1
+    true
+}
+
+/// Whether a chain's right side fits on a line of its own. The space before its operator, which
+/// `width` counts, doesn't move there with it.
+@inline(always)
+@overflow(wrap)
+priv fn Printer.fits_below(w: Printer, indent: u64, width: u64, tail: u64, style: Style) -> bool {
+    indent * style.indent_width + width - 1 + tail <= style.line_width
 }
 
 @inline(never)
@@ -342,6 +365,7 @@ pub fn Printer.take(mut w: Printer, src: [u8], found: Lexed, style: Style) {
         w.odd += 1
         if odd.lines {
             w.lines += 1
+            w.closer = NO_CLOSER
             w.column = odd.last.to_u64()
         } else {
             w.column += odd.first.to_u64()
@@ -444,17 +468,10 @@ priv fn Printer.special_mode(
     if step & GROUP_BODY != 0 {
         return .Broken
     }
-    let indent = w.indent * style.indent_width
-    // The space before the operator doesn't move to the next line with it.
-    let below = indent + style.indent_width + ((next >> RIGHT_SHIFT) & SIDE_MAX) - 1 + tail
-    if step & GROUP_HUG_LATE != 0 && below <= style.line_width {
+    if step & GROUP_HUG_LATE != 0 && w.fits_below(w.indent + 1, next >> LAST_SHIFT, tail, style) {
         return .Broken
     }
-    // Either the right side's bracket still fits, or the left side breaks and leaves room for it.
-    let head = (step >> HEAD_SHIFT) & HEAD_MAX
-    let left_breaks = (next >> LEFT_SHIFT) & SIDE_MAX > left
-        && indent + CLOSERS + (next >> BETWEEN_SHIFT) <= style.line_width
-    if head <= left || left_breaks {
+    if (step >> HEAD_SHIFT) & HEAD_MAX <= left {
         .Hugged
     } else {
         .Broken
