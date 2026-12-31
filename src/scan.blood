@@ -748,6 +748,20 @@ priv fn line_shape(tokens: [Token], pairs: [u32], first: u64, end: u64) -> Shape
             i = pairs[i].to_u64() + 1
             continue
         }
+        if k is .Lt && t.touches() {
+            // Type arguments, as an operator has spaces around it. Their brackets aren't the value's.
+            let open: u64 = 1
+            while open > 0 && i + 1 < end {
+                i += 1
+                if tokens[i].kind is .Lt {
+                    open += 1
+                } else if tokens[i].kind is .Gt {
+                    open -= 1
+                }
+            }
+            i += 1
+            continue
+        }
         if i > first && tokens[i - 1].kind is .Dot {
             // Behind a dot every word is a name.
             i += 1

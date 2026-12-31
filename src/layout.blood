@@ -358,7 +358,8 @@ priv fn glues(a: Token, b: Token, after: Kind) -> bool {
         .Question => b.kind is .Question
         .Range => b.kind is .Dot | .Assign | .EqEq | .FatArrow
         .Dot => b.kind is .Dot | .Range | .RangeEq | .Number
-        .Pipe | .Amp | .Lt | .Slash => b.kind == a.kind || b.kind is .Assign
+        .Pipe | .OrOr => b.kind is .Pipe | .OrOr | .Assign
+        .Amp | .Lt | .Slash => b.kind == a.kind || b.kind is .Assign
         .Minus => b.kind is .Gt
         .Word | .Number => b.kind is .Text | .Char | .Number || b.kind.is_name()
         _ => false
