@@ -506,7 +506,10 @@ pub fn Parser.note_risk(mut p: Parser, at: u64) {
             } else if k is .Dot && p.tokens[i + 1].kind.is_member() {
                 i += 2
             } else if k is .From && p.tokens[i + 1].kind is .LBrace {
-                i = p.pairs[i + 1].to_u64() + 1
+                // Only names can stand there. Anything else is a body, which has its own comparisons.
+                let end = skip_names(p.tokens, i + 1)
+                if end == 0 { break }
+                i = end
             } else if k.is_name()
                 || k is .Comma | .Semi | .LParen | .RParen | .LBracket | .RBracket | .Pipe | .OrOr | .Arrow
                 || k is .Number | .Dollar | .SelfType | .Fn | .Mut | .Move

@@ -1148,6 +1148,9 @@ test "a comparison that the new layout would turn into a call gets its own line"
 
         """)?
     assert_stays("fn f() {\n    quote {\n        $$tr.pack: : // c\n        <u8>()\n    }\n}\n")?
+    let body = "dbg((x < y, a is // c\n.None, x > (y)))"
+    let inside = formatted("fn f() { if x < from { $body } }", Style {})?
+    assert inside.contains("x\n                < y")
     assert refusal("fn f() { [Self\n.B] }").contains("`.` after `Self`") == false
     assert refusal("fn f() { [Self, .B] }").contains("`.` after `Self`")
 }
