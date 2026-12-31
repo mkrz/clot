@@ -59,8 +59,12 @@ priv fn ConfigReader.read(mut r: ConfigReader) -> Config fails { ConfigError } {
     if r.word() != "Clot" { fail r.wrong("expected `Clot {`") }
     r.at += 1
     r.expect(.LBrace, "`{` after `Clot`")?
+    let seen: Vec<str> = []
     while !(r.tokens[r.at].kind is .RBrace) {
+        let name = r.word()
+        if seen.contains(name) { fail r.wrong("`$name` is set twice") }
         r.setting(mut config)?
+        seen.push(name)
         r.separator(.RBrace)?
     }
     r.at += 1

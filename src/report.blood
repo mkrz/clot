@@ -9,7 +9,8 @@ pub enum Voice {
 }
 
 pub fn Voice.of_terminal() -> Voice needs { std.sys.Stdio, std.sys.Env } {
-    let quiet = std.sys.Env.var("CI") is .Some(_) || std.sys.Env.var("NO_COLOR") is .Some(_)
+    let ci = std.sys.Env.var("CI") ?? ""
+    let quiet = !(ci is "" | "0" | "false") || (std.sys.Env.var("NO_COLOR") ?? "") != ""
     if std.sys.Stdio.is_tty(1) && !quiet {
         .Lively
     } else {

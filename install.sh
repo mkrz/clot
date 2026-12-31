@@ -51,10 +51,15 @@ tar -xzf "$archive" clot 2>/dev/null || tar -xzf "$archive" ./clot
 
 mkdir -p "$dir/"
 # A rename, so a clot that is running right now keeps working.
+[ ! -d "$dir/clot" ] || die "$dir/clot is a folder"
 cp clot "$dir/.clot.new"
 chmod 755 "$dir/.clot.new"
+version=$("$dir/.clot.new" --version) || {
+    rm -f "$dir/.clot.new"
+    die "the downloaded clot doesn't run on this system"
+}
 mv "$dir/.clot.new" "$dir/clot"
-echo "installed $("$dir/clot" --version) to $dir/clot"
+echo "installed $version to $dir/clot"
 case ":$PATH:" in
     *":$dir:"*) ;;
     *) echo "add it to your PATH: export PATH=\"$dir:\$PATH\"" ;;
