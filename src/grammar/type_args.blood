@@ -1,0 +1,504 @@
+/// Tells the type arguments in `f<A, B>(x)` from the comparisons in `a < b || c > (x)`.
+///
+/// Blood decides that before it parses: it reads the tokens after the `<` as types and looks at what
+/// follows the `>`. Types may stand on lines of their own there, and some tokens, such as `||`, could
+/// also go on with an expression, so it guards those. This takes the same steps as Blood's own
+/// `expr_type_args_follow`: a shorter rule reads some comparisons as a call.
+namespace clot
+
+/// What opened a level of the types.
+@derive(Copy, Eq)
+priv enum Bracket {
+    Angles
+    /// The one type of `buf<T>`.
+    Buf
+    /// `simd<T, 4>` before and after its comma.
+    Simd
+    SimdLength
+    /// `[T]` and, after its `;`, `[T; 4]`.
+    Slice
+    SliceLength
+    /// `|A, B|`.
+    Pipes
+    /// `fn(A, B)`.
+    Params
+    /// `(A, B)`: a tuple or, before `->`, what a closure takes.
+    Parens
+    /// Parentheses that need the `->` behind them, and ones that can't have it.
+    Inputs
+    Tuple
+}
+
+@derive(Copy)
+priv struct Level {
+    bracket: Bracket
+    /// Only types can stand here, so nothing needs a guard.
+    typed: bool = false
+    /// Inside the result of a `fn(A) -> B`, up to the next item.
+    returns: bool = false
+    /// The item started with a `|` or `||`, which may be a closure's or an operator.
+    closure: bool = false
+    /// Behind a comma or a new item's line break.
+    later: bool = false
+}
+
+/// What may still follow the result of a closure type: `from { a }`, then `fails E`.
+@derive(Copy)
+priv struct Ending {
+    level: u64
+    takes_from: bool = true
+    /// Whether a `from { a }` is one for sure, and whether `fails` and `E` may stand on two lines.
+    sure: bool
+    splits: bool
+}
+
+@derive(Copy, Eq)
+priv enum TypePhase {
+    /// Before a type: the first in its brackets, one that has to come, one after `->` or `view`.
+    First
+    Wanted
+    Prefixed
+    Viewed
+    /// After `dyn`, `fn`, `buf`, `;` or `.`.
+    Trait
+    Params
+    Buf
+    Length
+    Member
+    /// After a type.
+    Path
+    ClosureHead
+    FnHead
+    Atom
+    Closed
+}
+
+/// Reads types ahead of the parser. Kept in it so its lists are reused.
+pub struct TypeScan {
+    levels: Vec<Level> = []
+    endings: Vec<Ending> = []
+    phase: TypePhase = .Wanted
+    /// Whether a path, trait or `buf` is a type for sure.
+    typed: bool = false
+}
+
+@inline(always)
+priv fn takes_lines(b: Bracket) -> bool { b is .Angles | .Parens | .Tuple }
+
+/// Whether `k` can name a trait after `dyn`.
+@inline(always)
+priv fn names_trait(k: Kind, next: Kind) -> bool {
+    if k is .Simd | .Buf { return !(next is .Lt) }
+    k.is_name() && !(k is .Dyn | .StringType | .Substring)
+}
+
+priv fn starts_type(k: Kind, in_quote: bool) -> bool {
+    k.is_name() || k is .SelfType | .Fn | .LParen | .LBracket | .Pipe | .OrOr || in_quote && k is .Dollar
+}
+
+/// Whether `view` and then `k` on the same line is `view T` and not a type named `view`.
+priv fn starts_viewed(k: Kind, in_quote: bool) -> bool {
+    !(k is .From | .Needs | .Fails | .Where | .In | .Is | .As | .Catch) && starts_type(k, in_quote)
+}
+
+/// Whether `view` and then `k` could also be a value named `view`.
+@inline(always)
+priv fn goes_with_value(k: Kind) -> bool { k is .LParen | .LBracket | .Pipe | .OrOr }
+
+/// Whether the token at `at` starts something that no expression can go on with after a `||`.
+@overflow(wrap)
+priv fn starts_only_type(tokens: [Token], at: u64, in_quote: bool) -> bool {
+    let next = tokens[at + 1]
+    match tokens[at].kind {
+        .Pipe | .OrOr | .Fn | .SelfType => true
+        .Dyn => !starts_line(next)
+            && !(next.kind is .Is | .As | .Catch)
+            && (next.kind is .SelfType || names_trait(next.kind, tokens[at + 2].kind))
+        .View => !starts_line(next) && !goes_with_value(next.kind) && starts_viewed(next.kind, in_quote)
+        _ => false
+    }
+}
+
+/// Whether the token is the `E` of `fails E`. Another single capital passes too, but `|| fails T` is
+/// no Blood either way.
+@inline(always)
+@overflow(wrap)
+priv fn is_error_type(t: Token) -> bool { t.kind is .Word && t.flags & UPPER != 0 && t.hi - t.lo == 1 }
+
+/// The index after `{ a, b }` at `open`, or 0.
+@overflow(wrap)
+priv fn skip_names(tokens: [Token], open: u64) -> u64 {
+    let i = open + 1
+    let wants_name = true
+    loop {
+        let t = tokens[i]
+        if t.kind is .RBrace { return i + 1 }
+        if t.kind is .Comma && !wants_name {
+            wants_name = true
+        } else if t.kind.is_name() && (wants_name || starts_line(t)) {
+            wants_name = false
+        } else {
+            return 0
+        }
+        i += 1
+    }
+}
+
+/// The index after the `>` that closes the type arguments opened at `less`, or 0 if Blood reads that
+/// `<` as an operator whatever comes behind the `>`.
+@overflow(wrap)
+pub fn TypeScan.arguments_end(mut s: TypeScan, tokens: [Token], less: u64, in_quote: bool) -> u64 {
+    s.levels.clear()
+    s.endings.clear()
+    s.levels.push(Level { bracket: .Angles })
+    s.phase = .Wanted
+    let i = less + 1
+    while i != 0 && s.levels.len() > 0 {
+        if tokens[i].kind is .End { return 0 }
+        i = s.step(tokens, i, in_quote)
+    }
+    i
+}
+
+/// Reads the token at `i`; returns the index to go on with, or 0.
+@overflow(wrap)
+priv fn TypeScan.step(mut s: TypeScan, tokens: [Token], i: u64, in_quote: bool) -> u64 {
+    let t = tokens[i]
+    let k = t.kind
+    let next = tokens[i + 1]
+    let depth = s.levels.len()
+    let top = s.levels[depth - 1]
+    let only_types = top.typed || top.returns
+    if top.bracket is .Simd && s.phase is .Wanted { return s.to(.Closed, i + 1, k.is_name()) }
+    match s.phase {
+        .Length => return s.to(.Closed, i + 1, k is .Number)
+        .Member => return s.to(.Path, i + 1, k.is_member())
+        .Trait => {
+            if k is .SelfType { return s.to(.Atom, i + 1, true) }
+            let names = names_trait(k, next.kind) && (s.typed || only_types || !(k is .Is))
+            return s.to(.Path, i + 1, names)
+        }
+        .Params => return s.open(.Params, true, false, .First, i, k is .LParen)
+        .Buf => {
+            let typed = only_types || s.typed
+            return s.open(.Buf, typed, !typed && top.later, .Wanted, i, k is .Lt)
+        }
+        _ => {}
+    }
+    let wants = s.phase is .First | .Wanted | .Prefixed | .Viewed
+    let new_line = !wants && starts_line(t) && takes_lines(top.bracket)
+    let starts = wants || new_line && (!top.closure || !top.later || starts_only_type(tokens, i, in_quote))
+    let prefixed = s.phase is .Prefixed
+    match k {
+        .Gt | .RParen | .RBracket => return s.close(k, next.kind, top.bracket, !wants, i)
+        .Lt => {
+            let typed = only_types || s.typed
+            return s.open(.Angles, typed, !typed && top.later, .First, i, s.phase is .Path)
+        }
+        .Pipe if top.bracket is .Pipes && (!wants || s.phase is .First) => { return s.close_pipes(tokens, i, in_quote) }
+        .Comma => {
+            if wants { return 0 }
+            if top.bracket is .Simd {
+                s.levels[depth - 1] = Level { bracket: .SimdLength }
+                return s.to(.Length, i + 1, true)
+            }
+            s.drop_endings(depth)
+            s.levels[depth - 1] = Level { bracket: top.bracket, typed: top.typed, later: takes_lines(top.bracket) }
+            let more = takes_lines(top.bracket) || top.bracket is .Pipes | .Params | .Inputs
+            return s.to(.First, i + 1, more)
+        }
+        .Semi => {
+            s.drop_endings(depth)
+            s.levels[depth - 1] = Level { bracket: .SliceLength }
+            return s.to(.Length, i + 1, !wants && top.bracket is .Slice)
+        }
+        .Dot => return s.to(.Member, i + 1, s.phase is .Path)
+        .Arrow => {
+            if s.phase is .Path | .Atom {
+                s.endings.push(Ending { level: depth, sure: true, splits: true })
+            } else if s.phase is .FnHead {
+                s.levels[depth - 1].returns = true
+            } else if !(s.phase is .ClosureHead) {
+                return 0
+            }
+            return s.to(.Prefixed, i + 1, true)
+        }
+        .Mut | .Move => {
+            if top.bracket is .Parens {
+                s.levels[depth - 1].bracket = .Inputs
+            }
+            let binds = s.phase is .First && top.bracket is .Pipes | .Params | .Parens | .Inputs
+            return s.to(.Prefixed, i + 1, binds)
+        }
+        .From if !wants && next.kind is .LBrace => return s.take_from(tokens, i)
+        .Fails if !wants && s.endings.len() > 0 && s.endings[s.endings.len() - 1].level == depth => {
+            let ending = s.endings[s.endings.len() - 1]
+            let fits = is_error_type(next) && (ending.splits || !starts_line(next) || s.needs_arrow())
+            s.endings.truncate(s.endings.len() - 1)
+            return s.to(.Closed, i + 2, fits)
+        }
+        .OrOr if starts => return s.empty_pipes(tokens, i, new_line, in_quote)
+        _ => {}
+    }
+    if !starts { return 0 }
+    // A new item.
+    let viewed = s.phase is .Viewed
+    if new_line {
+        s.begin_item()
+        top = s.levels[depth - 1]
+        only_types = top.typed
+    }
+    let typed = only_types || prefixed
+    let later = !typed && (top.later || viewed)
+    match k {
+        .LBracket => return s.open(.Slice, typed, later, .Wanted, i, true)
+        .LParen => return s.open(.Parens, typed, later, .First, i, true)
+        .Pipe => {
+            if !typed {
+                s.levels[depth - 1].closure = true
+                s.levels[depth - 1].later = top.later || viewed
+            }
+            return s.open(.Pipes, typed, false, .First, i, true)
+        }
+        .SelfType => return s.to(.Atom, i + 1, true)
+        .Fn => return s.to(.Params, i + 1, true)
+        .Dollar if in_quote => {
+            let end = if next.kind is .LParen {
+                s.skip_generator(tokens, i + 1)
+            } else if next.kind.is_name() {
+                i + 2
+            } else {
+                0
+            }
+            return s.to(.Atom, end, true)
+        }
+        _ => {}
+    }
+    s.typed = prefixed
+    match k {
+        .View if !starts_line(next) && starts_viewed(next.kind, in_quote) => {
+            s.to(if prefixed || !goes_with_value(next.kind) { .Prefixed } else { .Viewed }, i + 1, true)
+        }
+        .Dyn => s.to(.Trait, i + 1, true)
+        .Buf if next.kind is .Lt => s.to(.Buf, i + 1, true)
+        .Simd if next.kind is .Lt => s.open(.Simd, false, false, .Wanted, i + 1, true)
+        _ => s.to(.Path, i + 1, k.is_name() && !(k is .StringType | .Substring))
+    }
+}
+
+/// Goes on at `at` in `phase`, or nowhere without `fits`.
+@inline(always)
+priv fn TypeScan.to(mut s: TypeScan, phase: TypePhase, at: u64, fits: bool) -> u64 {
+    s.phase = phase
+    if fits { at } else { 0 }
+}
+
+/// Goes one level deeper at the bracket at `at`.
+@overflow(wrap)
+priv fn TypeScan.open(mut s: TypeScan, bracket: Bracket, typed: bool, later: bool, phase: TypePhase, at: u64, fits: bool) -> u64 {
+    s.levels.push(Level { bracket, typed, later })
+    s.to(phase, at + 1, fits && s.levels.len() <= MAX_DEPTH)
+}
+
+@overflow(wrap)
+priv fn TypeScan.close(mut s: TypeScan, k: Kind, next: Kind, bracket: Bracket, after_type: bool, at: u64) -> u64 {
+    let empty = s.phase is .First
+    let fits = match bracket {
+        .Angles => k is .Gt && (after_type || empty)
+        .Buf | .SimdLength => k is .Gt && after_type
+        .Slice | .SliceLength => k is .RBracket && after_type
+        .Params | .Parens | .Tuple => k is .RParen && (after_type || empty)
+        .Inputs => k is .RParen && (after_type || empty) && next is .Arrow
+        .Simd | .Pipes => false
+    }
+    s.levels.truncate(s.levels.len() - 1)
+    s.drop_endings(s.levels.len() + 1)
+    let phase: TypePhase = match bracket {
+        .Params => .FnHead
+        .Tuple => .Closed
+        _ => .Atom
+    }
+    s.to(phase, at + 1, fits)
+}
+
+/// A new item on a line of its own ends what the one before it left open.
+@overflow(wrap)
+priv fn TypeScan.begin_item(mut s: TypeScan) {
+    let depth = s.levels.len()
+    s.drop_endings(depth)
+    let top = s.levels[depth - 1]
+    let bracket: Bracket = if top.bracket is .Parens { .Tuple } else { top.bracket }
+    s.levels[depth - 1] = Level { bracket, typed: top.typed, later: true }
+}
+
+/// The `||` at `i`, which starts a closure type.
+@overflow(wrap)
+priv fn TypeScan.empty_pipes(mut s: TypeScan, tokens: [Token], i: u64, new_line: bool, in_quote: bool) -> u64 {
+    let depth = s.levels.len()
+    let top = s.levels[depth - 1]
+    let sure = top.typed || top.returns && !new_line || s.phase is .Prefixed
+    let later = new_line || !sure && s.phase is .Viewed || top.later
+    let closure = !sure || top.closure && !new_line
+    let arrow = !sure && !(new_line && top.bracket is .Parens) && s.arrow_level(depth) != 0
+    let takes_from = sure || !later
+    if !closure_ends(tokens, i, top.bracket, takes_from || arrow, sure || arrow, !closure || !later, in_quote) {
+        return 0
+    }
+    if new_line {
+        s.begin_item()
+    }
+    s.levels[depth - 1].closure = closure
+    s.levels[depth - 1].later = later
+    s.endings.push(Ending { level: depth, sure: takes_from, splits: sure })
+    s.to(.ClosureHead, i + 1, true)
+}
+
+/// The `|` at `i`, which ends a closure type's inputs.
+@overflow(wrap)
+priv fn TypeScan.close_pipes(mut s: TypeScan, tokens: [Token], i: u64, in_quote: bool) -> u64 {
+    let depth = s.levels.len() - 1
+    let sure = s.levels[depth].typed
+    let outer = s.levels[depth - 1]
+    let arrow = !sure && s.arrow_level(depth) != 0
+    let takes_from = sure || !outer.later
+    let lines = !outer.closure || !outer.later
+    if !closure_ends(tokens, i, outer.bracket, takes_from || arrow, sure || arrow, lines, in_quote) { return 0 }
+    s.levels.truncate(depth)
+    s.drop_endings(depth + 1)
+    s.endings.push(Ending { level: depth, sure: takes_from, splits: sure })
+    s.to(.ClosureHead, i + 1, true)
+}
+
+/// Whether what follows the `|` or `||` at `at` goes on with a closure type or ends it. `from` and
+/// `splits` say whether `from { a }` and a `fails` with its `E` on the next line may, and `lines`
+/// whether any type may start the next line.
+@overflow(wrap)
+priv fn closure_ends(tokens: [Token], at: u64, outer: Bracket, from: bool, splits: bool, lines: bool, in_quote: bool) -> bool {
+    let next = tokens[at + 1]
+    match next.kind {
+        .End => false
+        .Arrow | .Comma | .Gt | .RParen | .RBracket | .Pipe | .Semi => true
+        .From if from && tokens[at + 2].kind is .LBrace => true
+        .Fails => (splits || !starts_line(tokens[at + 2])) && is_error_type(tokens[at + 2])
+        _ if !starts_line(next) || !takes_lines(outer) => false
+        _ => if lines { starts_type(next.kind, in_quote) } else { starts_only_type(tokens, at + 1, in_quote) }
+    }
+}
+
+/// `from { a }` at `i` behind a closure type.
+@overflow(wrap)
+priv fn TypeScan.take_from(mut s: TypeScan, tokens: [Token], i: u64) -> u64 {
+    let depth = s.levels.len()
+    let at = s.endings.len()
+    loop {
+        if at == 0 || s.endings[at - 1].level != depth { return 0 }
+        at -= 1
+        if s.endings[at].takes_from { break }
+    }
+    if !s.endings[at].sure && !s.needs_arrow() { return 0 }
+    s.endings.truncate(at + 1)
+    s.endings[at].takes_from = false
+    s.to(.Closed, skip_names(tokens, i + 1), true)
+}
+
+/// The innermost parentheses that may turn out to be a closure's inputs, counted from 1, or 0.
+@overflow(wrap)
+priv fn TypeScan.arrow_level(s: TypeScan, from: u64) -> u64 {
+    let at = from
+    while at > 0 {
+        let b = s.levels[at - 1].bracket
+        if b is .Parens | .Inputs { return at }
+        if !(b is .Angles | .Buf | .Slice) { return 0 }
+        at -= 1
+    }
+    0
+}
+
+/// Makes those parentheses need their `->`. Returns whether there are any.
+@overflow(wrap)
+priv fn TypeScan.needs_arrow(mut s: TypeScan) -> bool {
+    let at = s.arrow_level(s.levels.len())
+    if at == 0 { return false }
+    s.levels[at - 1].bracket = .Inputs
+    true
+}
+
+/// Forgets the closure types at `level` and deeper.
+@overflow(wrap)
+priv fn TypeScan.drop_endings(mut s: TypeScan, level: u64) {
+    while s.endings.len() > 0 && s.endings[s.endings.len() - 1].level >= level {
+        s.endings.truncate(s.endings.len() - 1)
+    }
+}
+
+/// The index after a quote's `$(..)` whose `(` is at `open`, or 0 if it holds more than paths, calls and
+/// types.
+@overflow(wrap)
+priv fn TypeScan.skip_generator(mut s: TypeScan, tokens: [Token], open: u64) -> u64 {
+    let base = s.levels.len()
+    let i = open
+    loop {
+        let k = tokens[i].kind
+        match k {
+            .LParen => s.levels.push(Level { bracket: .Parens })
+            .LBracket => s.levels.push(Level { bracket: .Slice })
+            .Lt => s.levels.push(Level { bracket: .Angles })
+            .RParen | .RBracket | .Gt => {
+                let fits = match s.levels[s.levels.len() - 1].bracket {
+                    .Parens => k is .RParen
+                    .Slice => k is .RBracket
+                    _ => k is .Gt
+                }
+                s.levels.truncate(s.levels.len() - 1)
+                if !fits { return 0 }
+                if s.levels.len() == base { return if i > open + 1 { i + 1 } else { 0 } }
+            }
+            .Semi => {
+                if !(s.levels[s.levels.len() - 1].bracket is .Slice) { return 0 }
+            }
+            .Word | .Number | .Comma | .Dot | .Arrow | .Dollar => {}
+            _ => {
+                if k < .Wild { return 0 }
+            }
+        }
+        if s.levels.len() > MAX_DEPTH { return 0 }
+        i += 1
+    }
+}
+
+/// Whether the `<` at the cursor opens type arguments rather than comparing.
+@overflow(wrap)
+pub fn Parser.type_args_follow(mut p: Parser) -> bool {
+    if !(p.kind() is .Lt) || p.on_new_line() { return false }
+    let end = p.types.arguments_end(p.tokens, p.pos, p.quotes > 0)
+    end != 0 && (follows_type_args(p.tokens[end].kind) || starts_line(p.tokens[end]))
+}
+
+/// Whether the `<` at the cursor, which starts a line, would open type arguments if it didn't.
+/// What comes after the `>` stands on the same line then, unless there is a comment in between.
+@overflow(wrap)
+pub fn Parser.joins_as_type_args(mut p: Parser) -> bool {
+    let end = p.types.arguments_end(p.tokens, p.pos, p.quotes > 0)
+    end != 0 && (follows_type_args(p.tokens[end].kind) || p.tokens[end].flags & HAS_COMMENT != 0)
+}
+
+/// The type arguments of a value.
+pub fn Parser.value_type_args(mut p: Parser) fails { SyntaxError } {
+    p.type_args()?
+    if !follows_type_args(p.kind()) {
+        p.line_starts = p.pos
+    }
+}
+
+@inline(always)
+priv fn follows_type_args(k: Kind) -> bool {
+    k is .LParen | .LBrace | .Dot | .RParen | .RBracket | .RBrace | .Comma | .Semi | .End
+}
+
+/// Whether the `<` at `at` compares something that could take type arguments: a name or a member.
+@inline(always)
+@overflow(wrap)
+priv fn may_take_type_args(tokens: [Token], at: u64, in_quote: bool) -> bool {
+    let before = tokens[at - 1].kind
+    before.is_member() || before is .Pin || in_quote && before is .RParen
+}

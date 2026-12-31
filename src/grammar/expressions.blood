@@ -20,7 +20,7 @@ pub enum Within {
 @inline(always)
 pub fn Within.has_literals(w: Within) -> bool { w is .Value | .Bound }
 
-/// A call whose arguments have nothing to break.
+/// A call or brackets with nothing to break inside.
 priv const NO_BODY: u64 = std.u32.MAX.to_u64()
 
 /// Whether `k` alone is a whole expression and can't start anything longer by itself.
@@ -101,9 +101,11 @@ pub fn Parser.coalesced(mut p: Parser, within: Within) -> Shape fails { SyntaxEr
     }
     let shape = p.operand(literals)?
     let right = shape
+    // Behind `catch { .. }` only a `??` goes on. Any other operator starts the next statement or item.
+    let caught = false
     loop {
         let k = p.kind()
-        if p.tests_pattern(p.pos) {
+        if !caught && p.tests_pattern(p.pos) {
             let at = p.pos
             p.mark_operator(IS_LEVEL)
             p.pattern(literals)?
@@ -118,11 +120,13 @@ pub fn Parser.coalesced(mut p: Parser, within: Within) -> Shape fails { SyntaxEr
             p.arms(true)?
             shape = .Body
             right = .Open
+            caught = true
             p.base = .Other
             continue
         }
         let level = operator_level(k)
-        if level == 0 || p.starts_statement(k) { break }
+        if level == 0 || caught && level > 1 || p.starts_statement(k) { break }
+        caught = false
         if k is .Gt && p.kind_at(1) is .Gt {
             if p.kind_at(2) is .Assign && p.tokens[p.pos + 2].touches() { break }
             if p.tokens[p.pos + 1].touches() {
@@ -196,6 +200,9 @@ pub fn Parser.operand(mut p: Parser, literals: bool) -> Shape fails { SyntaxErro
     }
     if p.kind() is .Move {
         p.take_then_space()
+        if p.kind() is .Minus && p.kind_at(1) is .Number {
+            p.take()
+        }
     }
     let plain = p.pos == first
     let shape = p.attached(literals)?
@@ -218,8 +225,10 @@ pub fn Parser.attached(mut p: Parser, literals: bool) -> Shape fails { SyntaxErr
     let dots = p.dots.len()
     let head = p.kind()
     let named = head.is_name() || head is .SelfValue | .SelfType | .Dot
-    // A word like `all` that stays a name in front of a `{` never takes it as its literal.
-    let word = if head >= .Assert && head <= .WithTimeout { p.pos + 1 } else { 0 }
+    // `assert` aside, a word like `all` that stays a name in front of a `{` never takes it as its literal.
+    let word = if head > .Assert && head <= .WithTimeout { p.pos + 1 } else { 0 }
+    // Type arguments follow a name with or without its pin; a field looks for its own.
+    let name_end = if head.is_name() { p.pos + 1 } else { 0 }
     let shape = p.primary(literals)?
     // Only a name can be a string's tag or a path that keeps its first call.
     let path = named && shape is .Atom
@@ -272,7 +281,7 @@ pub fn Parser.attached(mut p: Parser, literals: bool) -> Shape fails { SyntaxErr
                 base = .Field
                 let calls = false
                 if p.type_args_follow() {
-                    p.type_args()?
+                    p.value_type_args()?
                     base = .Path
                 }
                 if p.kind() is .LParen && !p.on_new_line() {
@@ -299,14 +308,19 @@ pub fn Parser.attached(mut p: Parser, literals: bool) -> Shape fails { SyntaxErr
                 base = .Other
             }
             .Pin => {
+                if p.pos == name_end {
+                    name_end += 1
+                }
                 p.take()
                 path = false
                 base = .Other
             }
             .Lt => {
-                if !(path || base is .Splice) || !p.type_args_follow() { break }
-                p.type_args()?
-                if path {
+                let names = p.pos == name_end
+                if !(names || base is .Splice) || !p.type_args_follow() { break }
+                p.value_type_args()?
+                path = false
+                if names {
                     base = .Path
                 } else {
                     p.splice_call()?
@@ -483,6 +497,9 @@ pub fn Parser.primary(mut p: Parser, literals: bool) -> Shape fails { SyntaxErro
             if !(ends_expression(p.kind()) || p.on_new_line() || p.kind() is .End) {
                 p.gap = SPACE
                 let _ = p.inherit(if literals { .Value } else { .Condition })?
+            } else if !(p.kind() is .RBrace | .Semi | .Comma | .RParen) {
+                // On the same line this would be its value.
+                p.line_starts = p.pos
             }
             return .Open
         }
@@ -654,8 +671,33 @@ pub fn Parser.head_takes_operand(p: Parser) -> bool {
 
 @overflow(wrap)
 pub fn Parser.second_brace_follows(p: Parser) -> bool {
-    let after = p.tokens[p.pairs[p.pos + 1].to_u64() + 1]
-    after.kind is .LBrace && !starts_line(after)
+    let items = p.pos + 1
+    let body = p.pairs[items].to_u64() + 1
+    if !(p.tokens[body].kind is .LBrace) || starts_line(p.tokens[body]) || body == items + 2 { return false }
+    !p.holds_splice(items)
+        && !p.holds_arms(items)
+        && !p.holds_arms(body)
+        && !(p.holds_splice(body) && p.splice_shape(body + 2, true) is .Fields)
+}
+
+/// Whether the braces at `open` start with a quote's `..$x`.
+@overflow(wrap)
+priv fn Parser.holds_splice(p: Parser, open: u64) -> bool {
+    p.quotes > 0 && p.tokens[open + 1].kind is .Range && p.tokens[open + 2].kind is .Dollar
+}
+
+/// Whether the braces at `open` hold a `=>` of their own.
+@overflow(wrap)
+priv fn Parser.holds_arms(p: Parser, open: u64) -> bool {
+    let i = open + 1
+    loop {
+        match p.tokens[i].kind {
+            .FatArrow => return true
+            .RBrace => return false
+            .LParen | .LBracket | .LBrace => { i = p.pairs[i].to_u64() + 1 }
+            _ => { i += 1 }
+        }
+    }
 }
 
 // Brackets.
@@ -700,8 +742,14 @@ pub fn Parser.call_args(mut p: Parser) fails { SyntaxError } {
         return
     }
     let next = p.tokens[p.pos + 1]
-    if is_atom(p.kind()) && next.kind is .RParen && (p.tokens[p.pos].flags | next.flags) & HAS_COMMENT == 0 {
+    // One short value needs no group, with or without a comma that goes away.
+    let close = if next.kind is .Comma { p.tokens[p.pos + 2] } else { next }
+    if is_atom(p.kind())
+        && close.kind is .RParen
+        && (p.tokens[p.pos].flags | next.flags | close.flags) & HAS_COMMENT == 0
+    {
         p.take()
+        p.comma(0)
         p.take()
         p.body_width = NO_BODY
         return
@@ -808,6 +856,7 @@ pub fn Parser.parens(mut p: Parser) fails { SyntaxError } {
     if p.kind() is .RParen {
         p.take()
         p.base = .Other
+        p.body_width = NO_BODY
         return
     }
     let first = p.pos
@@ -855,7 +904,7 @@ pub fn Parser.list(mut p: Parser) fails { SyntaxError } {
     let head = p.width
     if p.kind() is .RBracket {
         p.take()
-        p.body_width = head
+        p.body_width = NO_BODY
         return
     }
     let filling = p.filling(end)
@@ -1030,7 +1079,7 @@ pub fn Parser.literal(mut p: Parser) fails { SyntaxError } {
     let head = p.width
     if p.kind() is .RBrace {
         p.take()
-        p.body_width = head
+        p.body_width = NO_BODY
         return
     }
     if stays && p.kind() is .Range {
@@ -1045,6 +1094,7 @@ pub fn Parser.literal(mut p: Parser) fails { SyntaxError } {
     }
     if p.quotes > 0
         && p.kind() is .Range
+        && p.kind_at(1) is .Dollar
         && p.kind_at(2) is .LParen
         && p.tokens[p.pairs[p.pos + 2].to_u64() + 1].kind is .RBrace
     {

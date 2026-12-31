@@ -96,10 +96,10 @@ pub fn Parser.block_rest(mut p: Parser, style: BlockStyle) fails { SyntaxError }
     }
     if style is .Open {
         p.ops.push(OP_SHIFT | INDENT)
-        p.gap = HARD
+        p.gap = HARD_SPACE
         p.statements()?
         p.ops.push(OP_SHIFT | DEDENT)
-        p.gap = HARD
+        p.gap = HARD_SPACE
         p.take()
         p.leave()
         return
@@ -231,6 +231,17 @@ pub fn Parser.let_statement(mut p: Parser) fails { SyntaxError } {
 @overflow(wrap)
 pub fn Parser.body_shares_line(p: Parser) -> bool { p.kind() is .LBrace && !starts_line(p.tokens[p.pos + 1]) }
 
+/// Like `body_shares_line` for the first branch of an `if`. An empty one is `{}` either way, so the
+/// `else` behind it decides.
+@inline(always)
+@overflow(wrap)
+priv fn Parser.branch_shares_line(p: Parser) -> bool {
+    if !(p.kind() is .LBrace) { return false }
+    let first = p.tokens[p.pos + 1]
+    if !(first.kind is .RBrace) || first.flags & HAS_COMMENT != 0 { return !starts_line(first) }
+    !(p.kind_at(2) is .Else) || p.kind_at(3) is .LBrace && !starts_line(p.tokens[p.pos + 4])
+}
+
 /// Whether the body at the cursor starts with an exit such as `return` and has no `else`. If that is
 /// all it holds, it shares the condition's line, so a search for either shows both.
 @inline(always)
@@ -266,7 +277,7 @@ pub fn Parser.if_chain(mut p: Parser) fails { SyntaxError } {
         p.header()?
         p.condition = condition
         p.prefers_fields = prefers_fields
-        if first && style is .Open && (p.body_shares_line() || p.body_exits()) {
+        if first && style is .Open && (p.branch_shares_line() || p.body_exits()) {
             style = .Shared
         } else {
             p.line_head = line
@@ -417,7 +428,9 @@ pub fn Parser.arm(mut p: Parser) fails { SyntaxError } {
     }
     let value = p.begin()
     let _ = p.expr()?
-    p.end(value, p.separator_tail())
+    // Without a separator, a next arm that would go on with this one gets a comma.
+    let adds_comma = !(p.kind() is .Comma | .RBrace) && p.goes_on(p.pos)
+    p.end(value, if adds_comma { 1 } else { p.separator_tail() })
 }
 
 // Closures.

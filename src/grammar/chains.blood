@@ -43,16 +43,19 @@ pub fn Parser.after_head_name(p: Parser) -> bool {
 /// `a < b > (c)` would be a call with type arguments, an operator after a bare `return` its value
 /// and `try - x` an operand. The `<T>` of a name that isn't called needs the line's end behind it.
 @overflow(wrap)
-pub fn Parser.operator_stays(p: Parser) -> bool {
+pub fn Parser.operator_stays(mut p: Parser) -> bool {
     p.tokens[p.pos - 1].kind is .Return | .Break
         || p.kind() is .Minus | .Pipe && p.on_new_line() && p.after_head_name()
         || p.kind() is .Lt && p.on_new_line() && p.joins_as_type_args()
-        || p.on_new_line() && p.tokens[p.pos - 1].kind is .Gt | .Defer
+        || p.on_new_line() && p.tokens[p.pos - 1].kind is .Gt | .Defer | .Errdefer
 }
 
 /// Takes the operator at the cursor, below the line before it if it has to stay there.
 @overflow(wrap)
 pub fn Parser.take_operator(mut p: Parser) {
+    if p.kind() is .Lt {
+        p.note_less(p.pos)
+    }
     if p.operator_stays() {
         p.ops.push(OP_SHIFT | INDENT)
         p.gap = HARD
@@ -88,7 +91,7 @@ pub fn Parser.mark_operator(mut p: Parser, level: u64) {
     let op = p.ops.len()
     let stays = p.operator_stays() || p.tokens[p.pos].flags & HAS_COMMENT != 0
     if p.kind() is .Lt {
-        p.last_less = p.pos
+        p.note_less(p.pos)
     }
     p.gap = if stays { HARD } else { SPACE }
     p.take()

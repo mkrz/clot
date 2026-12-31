@@ -433,7 +433,10 @@ priv fn Printer.special_shift(mut w: Printer, step: u64) {
 @overflow(wrap)
 priv fn Printer.special_mode(w: Printer, step: u64, flat: u64, tail: u64, left: u64, style: Style) -> Mode {
     if step & GROUP_SIGNATURE == GROUP_SIGNATURE {
-        let fits = w.column + flat + tail <= std.num.max(style.line_width, style.signature_width)
+        // Once the parameters are split, a search for the name shows none of this line.
+        let wide = w.lines == w.signature
+        let limit = if wide { std.num.max(style.line_width, style.signature_width) } else { style.line_width }
+        let fits = w.column + flat + tail <= limit
         return if step & GROUP_HARD == 0 && fits { .Flat } else { .Broken }
     }
     if step & GROUP_BODY != 0 && w.lines != w.signature { return .Broken }

@@ -1107,6 +1107,62 @@ test "quotes with splices keep their dollars" {
         """)?
 }
 
+test "behind split parameters the clauses get no more room than other lines" {
+    let params = "    a_long_parameter: AnEvenLongerTypeName,\n".repeat(6)
+    let clauses = "needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, MyService } fails { Fault, std.sys.IoError, std.Malformed }"
+    let wide = formatted("fn f(\n$params) -> Output $clauses {\n    a()\n}\n", Style {})?
+    assert wide.lines().all { line => line.len() <= 120 }
+}
+
+test "a comparison is no call, whatever its lines look like" {
+    assert_becomes("fn f() {\n    x < lo\n    ||\n    x > (hi)\n}\n", "fn f() { x < lo || x > (hi) }\n")?
+    for body in [
+        "let ok = self < a\n    a > (self)",
+        "let ok = x < dyn\n    (x) > (dyn)",
+        "x < x\n    ();\n    x > (x)",
+        "x < b;\n    .A > ()",
+        "try x < x;\n    x > (x)",
+        "let id = a@#abcdef<u8>\n    g()",
+        "a<b, ||, fn() -> c>(x)\n    b",
+    ] {
+        assert_stays("fn f() {\n    $body\n}\n")?
+    }
+}
+
+test "type arguments that end their line keep that line's end" {
+    assert_stays("fn f() {\n    match x {\n        .A\n            if a<b>\n            => c\n        _ => d\n    }\n}\n")?
+}
+
+test "behind catch only ?? goes on" {
+    for next in ["|| x", "-x", "is(x)"] {
+        assert_stays("fn f() {\n    a catch { _ => b }\n    $next\n}\n")?
+    }
+    assert_stays("fn f() { a catch { _ => b } ?? c }\n")?
+}
+
+test "words that are names stay names" {
+    assert_stays("fn f() {\n    quote {\n        if assert {} is _ {}\n    }\n}\n")?
+    assert_stays("fn f() {\n    errdefer\n        > x\n}\n")?
+    assert_stays("fn f() {\n    match if provide {} { x => y }\n}\n")?
+    assert_stays("fn f() { quote { T { ..base() } } }\n")?
+    assert_becomes("fn f() { [return\n] }", "fn f() { [return,] }\n")?
+}
+
+test "a first run settles what the second one sees" {
+    assert_becomes("fn f() { if x {\n} else { return } }", "fn f() { if x {} else { return } }\n")?
+    let narrow = Style { line_width: 28 }
+    for source in [
+        "fn f() { match x { 0 => aaaa || b\n-1 => c\n_ => d } }",
+        "fn f() { x == if loop { break x } { x } else { x } }",
+        "fn f() { { value.x(!a).to(T,).x() } }",
+        "fn f() { { { { { f(1,) <= () } } } } }",
+        "fn f() { f() < b\n.A; c > (d) }",
+    ] {
+        let once = formatted(source, narrow)?
+        assert formatted(once, narrow)? == once
+    }
+}
+
 test "a manifest is one value" {
     assert_becomes(
         "Package{name:\"app\",deps:[Dep{name:\"csv\",source:.Blood}]}",

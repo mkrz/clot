@@ -227,7 +227,8 @@ pub fn Parser.splice(mut p: Parser) fails { SyntaxError } {
     }
 }
 
-// Lookahead. These read tokens and write nothing; 0 means "no type here".
+// Lookahead. These read tokens and write nothing; 0 means "no type here". They take everything that
+// Blood does and a little more, so they can say that something is no type but not that it is one.
 
 /// The index after the type at `at`, or 0.
 @overflow(wrap)
@@ -289,10 +290,10 @@ priv fn skip_type(tokens: [Token], pairs: [u32], at: u64, depth: u64) -> u64 {
         .Dollar => i = if tokens[i + 1].kind is .LParen { pairs[i + 1].to_u64() + 1 } else { i + 2 }
         .SelfType => i += 1
         _ => {
-            if tokens[i].kind is .Dyn && tokens[i + 1].kind.is_name() {
+            if tokens[i].kind is .Dyn && (tokens[i + 1].kind.is_name() || tokens[i + 1].kind is .SelfType) {
                 i += 1
             }
-            if !tokens[i].kind.is_name() { return 0 }
+            if !tokens[i].kind.is_name() && !(tokens[i].kind is .SelfType) { return 0 }
             i += 1
             while tokens[i].kind is .Dot {
                 if !tokens[i + 1].kind.is_member() { return 0 }
@@ -321,6 +322,7 @@ priv fn skip_type(tokens: [Token], pairs: [u32], at: u64, depth: u64) -> u64 {
 @overflow(wrap)
 priv fn skip_type_args(tokens: [Token], pairs: [u32], at: u64, depth: u64) -> u64 {
     let i = at + 1
+    if tokens[i].kind is .Gt { return i + 1 }
     loop {
         // Only `simd<u8, 16>` has a number among its types, always as the last one. In
         // `simd < 3` a value named `simd` is compared.
@@ -343,25 +345,4 @@ priv fn skip_type_args(tokens: [Token], pairs: [u32], at: u64, depth: u64) -> u6
             return 0
         }
     }
-}
-
-/// Whether the `<` at the cursor opens type arguments rather than comparing.
-@overflow(wrap)
-pub fn Parser.type_args_follow(p: Parser) -> bool {
-    if !(p.kind() is .Lt) || p.on_new_line() { return false }
-    let end = skip_type_args(p.tokens, p.pairs, p.pos, 0)
-    end != 0 && (follows_type_args(p.tokens[end].kind) || starts_line(p.tokens[end]))
-}
-
-/// Whether the `<` at the cursor, which starts a line, would open type arguments if it didn't.
-/// What comes after the `>` stands on the same line then, unless there is a comment in between.
-@overflow(wrap)
-pub fn Parser.joins_as_type_args(p: Parser) -> bool {
-    let end = skip_type_args(p.tokens, p.pairs, p.pos, 0)
-    end != 0 && (follows_type_args(p.tokens[end].kind) || p.tokens[end].flags & HAS_COMMENT != 0)
-}
-
-@inline(always)
-priv fn follows_type_args(k: Kind) -> bool {
-    k is .LParen | .LBrace | .Dot | .RParen | .RBracket | .RBrace | .Comma | .Semi | .End
 }

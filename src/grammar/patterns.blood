@@ -146,7 +146,9 @@ pub fn Parser.tuple_pattern(mut p: Parser, bare: bool) fails { SyntaxError } {
 pub fn Parser.item_end(mut p: Parser, close: Kind, lone_comma: bool) fails { SyntaxError } {
     let at_comma = p.kind() is .Comma
     if p.kind() == close || (at_comma && p.kind_at(1) == close) {
-        p.comma(if lone_comma { ALWAYS } else { COMMA_BROKEN })
+        // `[return]` would take the bracket for its value.
+        let bare = close is .RBracket && p.tokens[p.pos - 1].kind is .Return | .Break
+        p.comma(if lone_comma || bare { ALWAYS } else { COMMA_BROKEN })
         return
     }
     if !at_comma && !p.on_new_line() { fail p.expected("`,`") }
@@ -184,12 +186,15 @@ pub fn Parser.field_end(mut p: Parser, stays: bool) fails { SyntaxError } {
     p.gap = SOFT_ITEM
 }
 
-/// Whether the last comparison and the line at `at` would read as type arguments together:
-/// `a < b` and then `c > (d)`.
+/// Notes the `<` at `at`, which compares. `a < b`, `c` and `d > (e)` would read as type arguments if
+/// only line breaks stood between them, so the separators there stay.
 @overflow(wrap)
-pub fn Parser.joins_type_args(p: Parser, at: u64) -> bool {
-    if skip_type(p.tokens, p.pairs, p.last_less + 1, 0) != p.pos { return false }
-    line_joins(p.tokens, p.pairs, at)
+pub fn Parser.note_less(mut p: Parser, at: u64) {
+    p.less_end = if may_take_type_args(p.tokens, at, p.quotes > 0) {
+        joined_types(p.tokens, p.pairs, at + 1)
+    } else {
+        0
+    }
 }
 
 /// Whether the number before the cursor is a pattern: `a is 1` or `{ a: 1` in one. A `..` after it
@@ -213,7 +218,7 @@ pub fn Parser.goes_on(p: Parser, at: u64) -> bool {
         return true
     }
     if next is .Range { return last is .Number | .Char && p.ends_number_pattern() }
-    if p.last_less > 0 && p.joins_type_args(at) { return true }
+    if p.pos < p.less_end { return true }
     if next is .LParen { return last is .Continue | .Scope | .WithTimeout }
     if next is .Dot {
         let after = p.tokens[at + 1]
@@ -264,7 +269,12 @@ pub fn Parser.fields_follow(mut p: Parser) -> bool {
     let end = p.pairs[open].to_u64()
     let below = p.on_new_line()
     let body_below = starts_line(p.tokens[end + 1])
-    let fields = p.reads_fields(p.brace_shape(open, .Never), below, body_below)
+    let shape = p.brace_shape(open, .Never)
+    let fields = p.reads_fields(shape, below, body_below)
+    if !fields && body_below && p.tokens[end + 1].kind is .LBrace && p.reads_fields(shape, below, false) {
+        // In `if if a is b {}`, the outer body has to stay below.
+        p.line_starts = end + 1
+    }
     if !p.holds_names(open) { return fields }
     if fields {
         p.bare_fields = end + 1

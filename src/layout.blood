@@ -41,6 +41,8 @@ priv const GLUE_HEAD_SHIFT: u64 = 29
 priv const PATTERN_SHIFT: u64 = 45
 priv const PATTERN_HEAD_SHIFT: u64 = 54
 priv const HARD: u64 = 8 << 4
+/// Like `HARD`, but as wide as `SOFT_SPACE` where a group counts its width.
+priv const HARD_SPACE: u64 = 9 << 4
 /// Between statements and items: keeps one blank line.
 priv const HARD_ITEM: u64 = 10 << 4
 priv const GAP_MASK: u64 = 15 << 4
@@ -203,6 +205,7 @@ pub struct Parser {
     closed: Vec<Closed> = []
     marks: Vec<Mark> = []
     dots: Vec<Mark> = []
+    types: TypeScan = TypeScan {}
     /// Width right after the opening bracket of the last `Shape.Body` or `Shape.Call`.
     body_width: u64 = 0
     /// The last value.
@@ -213,8 +216,11 @@ pub struct Parser {
     /// Token that starts the current statement: an `if` there always opens its branches.
     statement: u64 = 0
     quotes: u64 = 0
-    /// The last `<` that compares, 0 if there was none.
-    last_less: u64 = 0
+    /// The token behind type arguments that only the line's end tells from a comparison.
+    line_starts: u64 = 0
+    /// The end of the tokens behind the last `<` that would be its type arguments without a `;` or
+    /// comma between them, 0 if there are none.
+    less_end: u64 = 0
     /// Braces with a pattern's fields around the cursor.
     patterns: u64 = 0
     /// The token behind braces in a header that hold only names or nothing. Only a `{` on the same
@@ -262,7 +268,8 @@ pub fn Parser.start(mut p: Parser) {
     p.statement = std.u64.MAX
     p.quotes = 0
     p.patterns = 0
-    p.last_less = 0
+    p.line_starts = 0
+    p.less_end = 0
     p.bare_fields = 0
     p.body_below = 0
     p.names_end = 0
@@ -351,6 +358,9 @@ pub fn Parser.count_gap(mut p: Parser) {
         p.misfits += 1
         if p.gap == TIGHT && p.pos > 0 && glues(p.tokens[p.pos - 1], t, p.kind_at(1)) {
             p.gap = SPACE
+        }
+        if p.pos == p.line_starts && p.gap < HARD {
+            p.gap = HARD
         }
     }
     let gap = p.gap
@@ -545,6 +555,7 @@ pub fn Parser.comma(mut p: Parser, style: u64) {
         p.misfits += 1
     }
     if style & COMMA_FLAT != 0 {
+        p.line_starts = 0
         p.width += 1
     } else if style & COMMA_BROKEN != 0 {
         // Only a broken group writes this comma, right after the last item.
