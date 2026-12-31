@@ -7,7 +7,7 @@
 
 <p align="center">
   <strong>Stop the bleeding.</strong> A fast, opinionated formatter for <a href="https://github.com/anomalyco/blood">Blood</a>, written in Blood and shipped as a single binary.<br>
-  Checks 4.35 million lines of unformatted Blood in 0.20 s on 20 threads.
+  Checks 4.35 million lines of unformatted Blood in 0.23 s on 20 threads.
 </p>
 
 ```console
@@ -99,7 +99,7 @@ Agents search, read and edit code line by line, so the default style was tested 
 
 - **Long signatures** have at least two parameters and a `needs` or `fails` clause. This is a stress test, not everyday work: each run had to start with one search for `fn name` without context lines, so a signature that spans lines costs another read. The first row is 72 runs; every 95% interval excludes zero, and answers were as accurate (98.3% against 98.1%).
 - **Everyday tasks** left the steps to the agent. They are 120 runs with a slightly earlier version of the style, whose signatures stayed on one line only up to 160 columns.
-- **Safety:** none of the 6,051 files that Blood's parser reads changes its meaning, and formatting twice changes nothing.
+- **Safety:** none of the 6,051 files that Blood's parser reads changes its meaning, and formatting twice changes nothing. Where a new layout could make Blood read the code differently, clot reads its own result back, and refuses the file rather than change what it means.
 
 This is one model and one code base. The layout helps where a search has to show a whole signature; elsewhere no difference was measurable.
 
@@ -107,9 +107,9 @@ This is one model and one code base. The layout helps where a search has to show
 
 | Task | Another Blood formatter | clot, one core | clot, all cores |
 | --- | ---: | ---: | ---: |
-| Check unformatted code | 16.9 s | 1.8 s (9.3×) | 0.20 s (86×) |
-| Check formatted code | 6.8 s | 2.0 s (3.4×) | 0.21 s (32×) |
-| Format and write | 38.9 s | 3.2 s (12×) | 0.41 s (94×) |
+| Check unformatted code | 16.6 s | 1.9 s (8.8×) | 0.23 s (71×) |
+| Check formatted code | 6.9 s | 2.0 s (3.4×) | 0.23 s (31×) |
+| Format and write | 36.2 s | 3.3 s (11×) | 0.43 s (85×) |
 
 Median wall time on the [public Blood repository](https://github.com/anomalyco/blood): 6,248 files, 4.35 million lines, 218 MB, on a Threadripper 1920X with 20 threads. In the second row, each formatter checks its own output. The other formatter uses one core, and in the last row part of its time goes into flushing every file to disk, which clot leaves to the operating system. Run [tools/bench.sh](tools/bench.sh) to compare clot with any formatter on your own codebase.
 
