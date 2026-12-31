@@ -11,7 +11,7 @@ clot is a formatter for Blood, written in Blood. `README.md` says what it does.
 | Build | `blood build --release -o target/clot` |
 | Format this repo | `target/clot` |
 | Compare both ways to read a line on Blood's own code | `tools/agree.sh` |
-| Compare speed with blood-fmt | `tools/bench.sh CLOT BLOOD_FMT FOLDER` |
+| Compare speed with another formatter | `tools/bench.sh CLOT OTHER FOLDER` |
 | Time each phase | `blood build clot.bench.main --release -o target/phases && target/phases LIST 5` |
 
 ## How it works

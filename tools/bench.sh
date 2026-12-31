@@ -1,20 +1,21 @@
 #!/bin/bash
-# Compares clot with blood-fmt over a folder of Blood code.
+# Compares clot with another formatter over a folder of Blood code. The other one has to take
+# `--check PATH` and `PATH`, as clot does.
 #
-#   tools/bench.sh CLOT BLOOD_FMT FOLDER [ROUNDS]
+#   tools/bench.sh CLOT OTHER FOLDER [ROUNDS]
 #
 # Both tools take turns, so other load on the machine hits them alike. Prints the median wall time
 # in milliseconds. Works on copies in a temp folder next to FOLDER; FOLDER itself never changes.
 set -eu
-clot=$1 blood_fmt=$2 folder=$3 rounds=${4:-5}
+clot=$1 other=$2 folder=$3 rounds=${4:-5}
 work=$(mktemp -d "${folder%/}.bench-XXXXXX")
 trap 'rm -rf "${work:?}"' EXIT
-mkdir "$work/raw" "$work/clot" "$work/fmt"
+mkdir "$work/raw" "$work/clot" "$work/other"
 (cd "$folder" && find . -name '*.blood' -print0 | tar --null -T - -cf -) | tar -xf - -C "$work/raw"
 cp -r "$work/raw/." "$work/clot"
-cp -r "$work/raw/." "$work/fmt"
+cp -r "$work/raw/." "$work/other"
 "$clot" "$work/clot" >/dev/null || :
-"$blood_fmt" "$work/fmt" >/dev/null 2>&1 || :
+"$other" "$work/other" >/dev/null 2>&1 || :
 
 # measure NAME COMMAND...: appends the time of one run to a file per name
 measure() {
@@ -31,19 +32,19 @@ fresh() { rm -rf "${work:?}/write"; cp -r "$work/raw" "$work/write"; }
 round=0
 while [ "$round" -lt "$rounds" ]; do
     round=$((round + 1))
-    measure raw-fmt "$blood_fmt" --check "$work/raw"
+    measure raw-other "$other" --check "$work/raw"
     measure raw-one "$clot" --threads 1 --check "$work/raw"
     measure raw-all "$clot" --check "$work/raw"
-    measure done-fmt "$blood_fmt" --check "$work/fmt"
+    measure done-other "$other" --check "$work/other"
     measure done-one "$clot" --threads 1 --check "$work/clot"
     measure done-all "$clot" --check "$work/clot"
-    fresh; measure write-fmt "$blood_fmt" "$work/write"
+    fresh; measure write-other "$other" "$work/write"
     fresh; measure write-one "$clot" --threads 1 "$work/write"
     fresh; measure write-all "$clot" "$work/write"
 done
 for row in raw:'check unformatted' done:'check formatted' write:'format and write'; do
     key=${row%%:*}
-    f=$(median "$key-fmt") o=$(median "$key-one") a=$(median "$key-all")
+    f=$(median "$key-other") o=$(median "$key-one") a=$(median "$key-all")
     awk -v n="${row#*:}" -v f="$f" -v o="$o" -v a="$a" 'BEGIN {
-        printf "%-18s blood-fmt %9.1f ms   clot, one core %8.1f ms (%.1fx)   clot, all cores %7.1f ms (%.1fx)\n", n, f, o, f/o, a, f/a }'
+        printf "%-18s other %9.1f ms   clot, one core %8.1f ms (%.1fx)   clot, all cores %7.1f ms (%.1fx)\n", n, f, o, f/o, a, f/a }'
 done
