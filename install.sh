@@ -11,7 +11,7 @@ case $dir in
     /*) ;;
     *) dir=$PWD/$dir ;;
 esac
-dir=${dir%/}
+while [ "$dir" != "${dir%/}" ]; do dir=${dir%/}; done
 
 die() {
     echo "clot: $1" >&2
@@ -49,7 +49,7 @@ else
 fi
 tar -xzf "$archive" clot 2>/dev/null || tar -xzf "$archive" ./clot
 
-mkdir -p "$dir"
+mkdir -p "$dir/"
 # A rename, so a clot that is running right now keeps working.
 cp clot "$dir/.clot.new"
 chmod 755 "$dir/.clot.new"

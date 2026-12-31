@@ -29,6 +29,10 @@ test "wrong options say what is wrong" {
     assert usage(["--config"]).contains("needs a value")
     assert usage(["--init", "--check"]).contains("--init takes no paths")
     assert usage(["--init", "src"]).contains("--init takes no paths")
+    assert usage(["--init", "--config", "a.blood"]).contains("no other options")
+    assert usage(["--init", "--threads=2"]).contains("no other options")
+    assert usage(["--config", ""]) == "--config needs a path"
+    assert usage(["--config="]) == "--config needs a path"
     assert usage(["--stdin", "a.blood"]) == "--stdin takes no paths"
 }
 

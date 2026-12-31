@@ -94,8 +94,8 @@ pub fn Options.parse(args: [str]) -> Options fails { UsageError } {
             }
         }
     }
-    if init && (check || stdin || !options.paths.is_empty()) {
-        fail UsageError { reason: "--init takes no paths and goes with neither --check nor --stdin" }
+    if init && (check || stdin || options.config != "" || options.threads > 0 || !options.paths.is_empty()) {
+        fail UsageError { reason: "--init takes no paths and no other options" }
     }
     if stdin && !options.paths.is_empty() { fail UsageError { reason: "--stdin takes no paths" } }
     options.check_stdin = check && stdin
@@ -113,7 +113,10 @@ pub fn Options.parse(args: [str]) -> Options fails { UsageError } {
 
 priv fn Options.set(mut options: Options, name: str, value: str) fails { UsageError } {
     match name {
-        "--config" => options.config = value.clone()
+        "--config" => {
+            if value == "" { fail UsageError { reason: "--config needs a path" } }
+            options.config = value.clone()
+        }
         "--threads" => {
             let n = std.num.parse_u64(value) ?? 0
             if n == 0 || n > 512 {
