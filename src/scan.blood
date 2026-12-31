@@ -616,11 +616,22 @@ priv fn joined_types(tokens: [Token], pairs: [u32], at: u64) -> u64 {
         if t.kind is .Gt { return closing(tokens, i) }
         if t.kind is .Semi | .Comma {
             i += 1
-        } else if !starts_line(t) || t.kind is .OrOr || t.kind is .Pipe && !tokens[i + 1].touches() {
-            // An operator goes on with the expression before it, wherever its line starts.
+        } else if !starts_item(tokens, i, true) {
             return 0
         }
     }
+}
+
+/// Whether the token at `at`, right behind a type, starts the next one on a line of its own. Among
+/// `values`, an operator goes on with the one before it. Only an `is` may still look like a type there, if
+/// clot puts it on a new line and its pattern starts with a `.` or stands behind a comment.
+@overflow(wrap)
+priv fn starts_item(tokens: [Token], at: u64, values: bool) -> bool {
+    let next = tokens[at + 1]
+    if values && tokens[at].kind is .Is && !(tokens[at - 1].kind is .Assert) {
+        return next.kind is .Dot || next.flags & HAS_COMMENT != 0
+    }
+    starts_line(tokens[at]) && !(values && (tokens[at].kind is .OrOr || tokens[at].kind is .Pipe && !next.touches()))
 }
 
 /// `at` if the `>` there could close type arguments once its right side stands behind it, else 0.

@@ -253,7 +253,7 @@ priv fn skip_type(tokens: [Token], pairs: [u32], at: u64, depth: u64, values: bo
                 if inner == 0 || inner > end { return 0 }
                 if tokens[inner].kind is .Comma {
                     inner += 1
-                } else if inner != end && !starts_line(tokens[inner]) {
+                } else if inner != end && !starts_item(tokens, inner, values) {
                     return 0
                 }
             }
@@ -296,18 +296,29 @@ priv fn skip_type(tokens: [Token], pairs: [u32], at: u64, depth: u64, values: bo
         .Dollar => i = if tokens[i + 1].kind is .LParen { pairs[i + 1].to_u64() + 1 } else { i + 2 }
         .SelfType => i += 1
         _ => {
-            if tokens[i].kind is .Dyn && (tokens[i + 1].kind.is_name() || tokens[i + 1].kind is .SelfType) {
+            if !values && tokens[i].kind is .Dyn && (tokens[i + 1].kind.is_name() || tokens[i + 1].kind is .SelfType) {
                 i += 1
             }
             if !tokens[i].kind.is_name() && !(tokens[i].kind is .SelfType) { return 0 }
-            if values && tokens[i].kind is .Assert {
-                // It takes its operand even from the next line, and clot moves that up.
-                let next = tokens[i + 1].kind
-                if next.is_name() || next is .LParen | .LBracket | .SelfType | .Dollar { return 0 }
+            if values && tokens[i].kind is .Assert && !(tokens[i - 1].kind is .Is) {
+                // It takes its operand even from the next line, and clot moves that up unless a
+                // comment stands before it.
+                let next = tokens[i + 1]
+                let operand = next.kind.is_name() || next.kind is .LParen | .LBracket | .SelfType | .Dollar
+                if operand && next.flags & HAS_COMMENT == 0 { return 0 }
             }
             i += 1
             while tokens[i].kind is .Dot {
                 if !tokens[i + 1].kind.is_member() { return 0 }
+                // `[a, .B]` on two lines, which gets its comma.
+                if values
+                    && depth > 0
+                    && starts_line(tokens[i])
+                    && tokens[i + 1].names_variant()
+                    && !(tokens[i - 1].kind is .Is)
+                {
+                    return 0
+                }
                 i += 2
             }
             if tokens[i].kind is .Lt {

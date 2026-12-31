@@ -264,8 +264,9 @@ pub fn Parser.attached(mut p: Parser, literals: bool) -> Shape fails { SyntaxErr
                     let _ = p.slot()
                     mark.op = p.ops.len()
                 }
-                if shape is .Open | .Closure && p.quotes == 0 && !p.tokens[p.pos].touches() {
-                    // In `try a is b .c()` the dot isn't part of the pattern.
+                // In `try a is b .c()` the dot isn't part of the pattern.
+                let ends_open = p.quotes == 0 || head is .Try | .Assert | .Fail | .Return | .Break | .Pipe | .OrOr
+                if shape is .Open | .Closure && ends_open && !p.tokens[p.pos].touches() {
                     p.gap = SPACE
                 }
                 p.take()

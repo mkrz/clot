@@ -1123,6 +1123,8 @@ test "a comparison is no call, whatever its lines look like" {
         "x < b;\n    .A > ()",
         "x < x\n    [x,];\n    x > (x)",
         "x < x\n    ${"(".repeat(33)}x${")".repeat(33)};\n    x > (x)",
+        "assert x < hi;\n    assert // Check the lower bound\n    x > (hi / 2)",
+        "quote { return $$x is $$p .a }\n    b",
         "try x < x;\n    x > (x)",
         "let id = a@#abcdef<u8>\n    g()",
         "a<b, ||, fn() -> c>(x)\n    b",
@@ -1170,6 +1172,7 @@ test "a first run settles what the second one sees" {
         "fn f() { match x { .A => x is .A .b => c } }",
         "fn f() { { a\n< b\n[x // c\n]\nc > (d) } }",
         "fn f() { { a\n< b\n|x|\nc > (d) } }",
+        "fn f() { (x < y, [a\n.None,], x > (y)) }",
     ] {
         let once = formatted(source, narrow)?
         assert formatted(once, narrow)? == once
