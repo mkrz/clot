@@ -35,7 +35,8 @@ else
 fi
 
 work=$(mktemp -d)
-trap 'rm -rf "${work:?}"' EXIT
+new=
+trap 'rm -rf "${work:?}"; [ -z "$new" ] || rm -f "$new"' EXIT
 archive=clot-$target.tar.gz
 curl -fsSL "$base/$archive" -o "$work/$archive" || die "can't download $base/$archive"
 curl -fsSL "$base/SHA256SUMS.txt" -o "$work/SHA256SUMS.txt" || die "can't download the checksums"
@@ -52,18 +53,16 @@ tar -xzf "$archive" clot 2>/dev/null || tar -xzf "$archive" ./clot
 mkdir -p "$dir/"
 # A rename, so a clot that is running right now keeps working.
 [ ! -d "$dir/clot" ] || die "$dir/clot is a folder"
-cp clot "$dir/.clot.new"
-chmod 755 "$dir/.clot.new"
+new=$dir/.clot.new
+cp clot "$new"
+chmod 755 "$new"
 # An empty file runs too, so what it says counts and not only that it runs.
-version=$("$dir/.clot.new" --version 2>/dev/null) || version=
+version=$("$new" --version 2>/dev/null) || version=
 case $version in
     "clot "[0-9]*) ;;
-    *)
-        rm -f "$dir/.clot.new"
-        die "the downloaded clot doesn't run on this system"
-        ;;
+    *) die "the downloaded clot doesn't run on this system" ;;
 esac
-mv "$dir/.clot.new" "$dir/clot"
+mv "$new" "$dir/clot"
 echo "installed $version to $dir/clot"
 case ":$PATH:" in
     *":$dir:"*) ;;
