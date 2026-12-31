@@ -92,6 +92,9 @@ priv const HEAD_MAX: u64 = (1 << 16) - 1
 /// With `GROUP_HUG`, a chain whose last operator has a literal, a list or a block on its right. No
 /// line is longer than `SIDE_MAX`, so the head's bits hold the head and the right side's width.
 priv const GROUP_CHAIN: u64 = 1 << 62
+/// A function's parameters, or its clauses: the style lets them run past the line's width, so a search
+/// for the name shows the whole signature. Both bits stand for this, as no chain is a body.
+priv const GROUP_SIGNATURE: u64 = 3 << 62
 /// A function's body: it opens if the signature spans lines.
 priv const GROUP_BODY: u64 = 1 << 63
 priv const RIGHT_SHIFT: u64 = 53
@@ -188,7 +191,7 @@ pub struct Parser {
     breaks: u64 = 0
     /// Whether the line scanner may take whole lines, and what fits on one.
     scans: bool = true
-    line_width: u64 = 100
+    line_width: u64 = 120
     /// The shape of the last argument that the scanner took.
     line_shape: Shape = .Open
     /// Blocks and bodies around the current token.
@@ -204,6 +207,8 @@ pub struct Parser {
     body_width: u64 = 0
     /// The last value.
     base: Base = .Other
+    /// The token behind the last `if` that starts a statement and has no `else`.
+    bare_if: u64 = 0
     depth: u64 = 0
     /// Token that starts the current statement: an `if` there always opens its branches.
     statement: u64 = 0
@@ -252,6 +257,7 @@ pub fn Parser.start(mut p: Parser) {
     p.dots.clear()
     p.body_width = 0
     p.base = .Other
+    p.bare_if = 0
     p.depth = 0
     p.statement = std.u64.MAX
     p.quotes = 0
@@ -324,9 +330,7 @@ priv fn set_tail(mut ops: Vec<u64>, c: Closed, width: u64, last: u64) {
 /// them, as `? ?` would, `.. .a` and `3 .14`.
 @inline(never)
 priv fn glues(a: Token, b: Token, after: Kind) -> bool {
-    if a.kind is .Number && b.kind is .Dot {
-        return after is .Number
-    }
+    if a.kind is .Number && b.kind is .Dot { return after is .Number }
     match a.kind {
         .Question => b.kind is .Question
         .Range => b.kind is .Dot | .Assign | .EqEq | .FatArrow
@@ -446,9 +450,7 @@ pub fn Parser.begin(mut p: Parser) -> Stretch {
 @inline(always)
 @overflow(wrap)
 pub fn Parser.end(mut p: Parser, s: Stretch, tail: u64) {
-    if p.misfits != s.misfits || p.breaks != s.breaks || p.pos - s.token < 2 {
-        return
-    }
+    if p.misfits != s.misfits || p.breaks != s.breaks || p.pos - s.token < 2 { return }
     let steps = p.ops.len() - 1 - s.op
     if steps <= KEEP_MAX {
         p.ops[s.op] = OP_KEEP
@@ -513,9 +515,7 @@ pub fn Parser.seal(mut p: Parser, g: Group, flags: u64, head: u64) {
 /// Notes how wide the item is that a `FILL` gap at step `op` leads to.
 @inline(always)
 @overflow(wrap)
-pub fn Parser.set_fill(mut p: Parser, op: u64, width: u64) {
-    p.ops[op] |= (p.width - width) << FILL_SHIFT
-}
+pub fn Parser.set_fill(mut p: Parser, op: u64, width: u64) { p.ops[op] |= (p.width - width) << FILL_SHIFT }
 
 /// The pending gap is the one before a group's closing bracket.
 @inline(always)

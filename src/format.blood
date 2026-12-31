@@ -15,19 +15,10 @@ pub fn Formatter.new() -> Formatter { Formatter {} }
 /// then holds the result, unless `check_only` asked for the answer alone.
 ///
 /// Adds `PADDING` zero bytes to `source` while it works and takes them away again.
-pub fn Formatter.format(
-    mut f: Formatter,
-    mut source: std.bytes.Bytes,
-    style: Style,
-    check_only: bool,
-) -> bool fails { SyntaxError } {
+pub fn Formatter.format(mut f: Formatter, mut source: std.bytes.Bytes, style: Style, check_only: bool) -> bool fails { SyntaxError } {
     let n = source.len()
-    if n > MAX_SIZE {
-        fail SyntaxError { at: 0, reason: "this file is too large" }
-    }
-    if !std.bytes.is_valid_utf8(source.view_of()) {
-        fail SyntaxError { at: 0, reason: "this file is not UTF-8" }
-    }
+    if n > MAX_SIZE { fail SyntaxError { at: 0, reason: "this file is too large" } }
+    if !std.bytes.is_valid_utf8(source.view_of()) { fail SyntaxError { at: 0, reason: "this file is not UTF-8" } }
     source.resize(n + PADDING, 0)
     defer source.truncate(n)
     f.run(source.view_of(), n, style, check_only)?
@@ -38,9 +29,7 @@ pub const MAX_SIZE: u64 = 0x7FFF_0000
 
 /// Formats `src[..n]`, which `PADDING` zero bytes must follow. Returns whether the result differs;
 /// `Formatter.result` then holds it, unless `check_only` asked for the answer alone.
-pub fn Formatter.run(mut f: Formatter, src: [u8], n: u64, style: Style, check_only: bool) -> bool
-    fails { SyntaxError }
-{
+pub fn Formatter.run(mut f: Formatter, src: [u8], n: u64, style: Style, check_only: bool) -> bool fails { SyntaxError } {
     lex(src, n, mut f.found)?
     f.parse(style, f.scans)?
     f.printer.start(n, f.found.start, check_only)

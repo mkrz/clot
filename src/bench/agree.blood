@@ -12,6 +12,8 @@ pub fn main() -> u8 fails { std.sys.IoError } {
         let style = clot.Style {}
         if args.len() > 1 {
             style.line_width = std.num.parse_u64(args[1]) ?? style.line_width
+            // Signatures too have to break somewhere to be tested.
+            style.signature_width = style.line_width
         }
         let fast = clot.Formatter.new()
         let slow = clot.Formatter.new()
@@ -55,12 +57,7 @@ struct Disagree {
 }
 
 /// The result both ways agree on.
-fn both(
-    mut fast: clot.Formatter,
-    mut slow: clot.Formatter,
-    source: std.bytes.Bytes,
-    style: clot.Style,
-) -> std.bytes.Bytes fails { Disagree } {
+fn both(mut fast: clot.Formatter, mut slow: clot.Formatter, source: std.bytes.Bytes, style: clot.Style) -> std.bytes.Bytes fails { Disagree } {
     let a = once(mut fast, source, style)?
     let b = once(mut slow, source, style)?
     if !std.bytes.eq(a, b) {
@@ -78,9 +75,7 @@ fn both(
     a
 }
 
-fn once(mut f: clot.Formatter, source: std.bytes.Bytes, style: clot.Style) -> std.bytes.Bytes
-    fails { Disagree }
-{
+fn once(mut f: clot.Formatter, source: std.bytes.Bytes, style: clot.Style) -> std.bytes.Bytes fails { Disagree } {
     let copy = source.clone()
     let changed = f.format(mut copy, style, false) catch {
         clot.SyntaxError { at, reason } => fail Disagree { why: "$at: $reason" }

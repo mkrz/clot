@@ -51,9 +51,7 @@ priv fn format_stdin(options: Options) -> u8 needs { std.sys.Fs, std.sys.Stdio }
     let source = std.sys.Stdio.read_all_bytes(MAX_SIZE) catch {
         std.sys.IoError { .. } => return complain("can't read standard input")
     }
-    let style = folder_style(options.config) catch {
-        ConfigError { reason } => return complain(reason)
-    }
+    let style = folder_style(options.config) catch { ConfigError { reason } => return complain(reason) }
     let f = Formatter.new()
     let changed = f.format(mut source, style, options.check_stdin) catch {
         SyntaxError { at, reason } => {
@@ -61,9 +59,7 @@ priv fn format_stdin(options: Options) -> u8 needs { std.sys.Fs, std.sys.Stdio }
             return 2
         }
     }
-    if options.check_stdin {
-        return if changed { 1 } else { 0 }
-    }
+    if options.check_stdin { return if changed { 1 } else { 0 } }
     try {
         std.sys.Stdio.write_out(if changed { f.result() } else { source.view_of() })?
         0
@@ -84,9 +80,7 @@ priv struct Shift {
     complaints: Vec<(u64, str)> = []
 }
 
-priv fn format_files(options: Options) -> u8
-    needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.tasks.Tasks }
-{
+priv fn format_files(options: Options) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.tasks.Tasks } {
     let start = std.perf.now_ns()
     let targets = find_targets(options.paths, options.config)
     for problem in targets.problems {
@@ -95,12 +89,8 @@ priv fn format_files(options: Options) -> u8
     for problem in targets.bad_configs {
         let _ = complain(problem)
     }
-    if !targets.bad_configs.is_empty() {
-        return 2
-    }
-    if targets.files.is_empty() {
-        return if targets.problems.is_empty() { complain("no Blood files here") } else { 2 }
-    }
+    if !targets.bad_configs.is_empty() { return 2 }
+    if targets.files.is_empty() { return if targets.problems.is_empty() { complain("no Blood files here") } else { 2 } }
     let check = options.action is .Check
     let next = std.sync.Atomic.new<u64>(0)
     // A thread is only worth its start for a few files.
@@ -138,26 +128,19 @@ priv fn format_files(options: Options) -> u8
 }
 
 /// Takes files until none are left.
-priv fn work(targets: Targets, next: std.sync.Atomic<u64>, check: bool) -> Shift
-    needs { std.sys.Fs }
-{
+priv fn work(targets: Targets, next: std.sync.Atomic<u64>, check: bool) -> Shift needs { std.sys.Fs } {
     let shift = Shift {}
     let f = Formatter.new()
     let source = std.bytes.Bytes.new()
     loop {
         let index = next.fetch_add(1, .Relaxed)
-        if index >= targets.files.len() {
-            return shift
-        }
+        if index >= targets.files.len() { return shift }
         let target = targets.files[index]
         let fate: Fate = try {
             format_one(mut f, mut source, target.path, targets.configs[target.config].style, check)?
         } catch {
             SyntaxError { at, reason } => {
-                shift.complaints.push((
-                    index,
-                    describe(target.path, source, SyntaxError { at, reason }),
-                ))
+                shift.complaints.push((index, describe(target.path, source, SyntaxError { at, reason })))
                 .Failed
             }
             std.sys.IoError { kind, .. } => {
@@ -169,18 +152,10 @@ priv fn work(targets: Targets, next: std.sync.Atomic<u64>, check: bool) -> Shift
     }
 }
 
-priv fn format_one(
-    mut f: Formatter,
-    mut source: std.bytes.Bytes,
-    path: str,
-    style: Style,
-    check: bool,
-) -> Fate needs { std.sys.Fs } fails { SyntaxError, std.sys.IoError } {
+priv fn format_one(mut f: Formatter, mut source: std.bytes.Bytes, path: str, style: Style, check: bool) -> Fate needs { std.sys.Fs } fails { SyntaxError, std.sys.IoError } {
     source.clear()
     std.sys.Fs.read_into(path, mut source)?
-    if !f.format(mut source, style, check)? {
-        return .Unchanged
-    }
+    if !f.format(mut source, style, check)? { return .Unchanged }
     if !check {
         replace_file(path, f.result())?
     }

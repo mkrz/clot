@@ -68,9 +68,7 @@ pub fn Options.parse(args: [str]) -> Options fails { UsageError } {
             "--stdin" | "-" => options.action = .Stdin
             "--init" => options.action = .Init
             "--config" | "--threads" => {
-                if i == args.len() {
-                    fail UsageError { reason: "$arg needs a value" }
-                }
+                if i == args.len() { fail UsageError { reason: "$arg needs a value" } }
                 options.set(arg, args[i])?
                 i += 1
             }

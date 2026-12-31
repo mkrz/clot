@@ -25,9 +25,7 @@ priv const NO_BODY: u64 = std.u32.MAX.to_u64()
 
 /// Whether `k` alone is a whole expression and can't start anything longer by itself.
 @inline(always)
-priv fn is_atom(k: Kind) -> bool {
-    k is .Word | .Number | .Text | .Char | .True | .False | .SelfValue
-}
+priv fn is_atom(k: Kind) -> bool { k is .Word | .Number | .Text | .Char | .True | .False | .SelfValue }
 
 @inline(always)
 priv fn ends_expression(k: Kind) -> bool { k is .Comma | .RParen | .RBrace | .RBracket | .Semi }
@@ -124,21 +122,15 @@ pub fn Parser.coalesced(mut p: Parser, within: Within) -> Shape fails { SyntaxEr
             continue
         }
         let level = operator_level(k)
-        if level == 0 || p.starts_statement(k) {
-            break
-        }
+        if level == 0 || p.starts_statement(k) { break }
         if k is .Gt && p.kind_at(1) is .Gt {
-            if p.kind_at(2) is .Assign && p.tokens[p.pos + 2].touches() {
-                break
-            }
+            if p.kind_at(2) is .Assign && p.tokens[p.pos + 2].touches() { break }
             if p.tokens[p.pos + 1].touches() {
                 level = 10
             }
         }
         p.mark_operator(level)
-        if ends_expression(p.kind()) || p.kind() is .End {
-            fail p.expected("a value after the operator")
-        }
+        if ends_expression(p.kind()) || p.kind() is .End { fail p.expected("a value after the operator") }
         right = p.operand(literals)?
         shape = .Open
     }
@@ -152,9 +144,7 @@ pub fn Parser.coalesced(mut p: Parser, within: Within) -> Shape fails { SyntaxEr
 /// A line that starts with a tight `-` or a closure's `|` is a new statement.
 @inline(always)
 pub fn Parser.starts_statement(p: Parser, k: Kind) -> bool {
-    if !(k is .Minus | .Pipe | .OrOr) || !p.on_new_line() || !p.tokens[p.pos + 1].touches() {
-        return false
-    }
+    if !(k is .Minus | .Pipe | .OrOr) || !p.on_new_line() || !p.tokens[p.pos + 1].touches() { return false }
     k is .Minus || p.closure_starts_line(p.pos)
 }
 
@@ -162,9 +152,7 @@ pub fn Parser.starts_statement(p: Parser, k: Kind) -> bool {
 /// `|a, b|` or `|a: T|`. In `x`, `|a`, `|b` on three lines, both are operators.
 @overflow(wrap)
 pub fn Parser.closure_starts_line(p: Parser, at: u64) -> bool {
-    if !(p.tokens[at].kind is .Pipe) || !starts_line(p.tokens[at]) || !p.tokens[at + 1].touches() {
-        return false
-    }
+    if !(p.tokens[at].kind is .Pipe) || !starts_line(p.tokens[at]) || !p.tokens[at + 1].touches() { return false }
     let i = at + 1
     // One name alone may still be an operand.
     let certain = false
@@ -173,25 +161,19 @@ pub fn Parser.closure_starts_line(p: Parser, at: u64) -> bool {
             certain = true
             i += 1
         }
-        if !(p.tokens[i].kind.is_name() || p.tokens[i].kind is .Wild) {
-            return false
-        }
+        if !(p.tokens[i].kind.is_name() || p.tokens[i].kind is .Wild) { return false }
         i += 1
         if p.tokens[i].kind is .Colon {
             certain = true
             i = skip_type(p.tokens, p.pairs, i + 1, 0)
-            if i == 0 {
-                return false
-            }
+            if i == 0 { return false }
         }
         if p.tokens[i].kind is .Comma {
             i += 1
         } else if !(p.tokens[i].kind is .Pipe) && !starts_line(p.tokens[i]) {
             return false
         }
-        if p.tokens[i].kind is .Pipe {
-            return certain || !starts_line(p.tokens[i])
-        }
+        if p.tokens[i].kind is .Pipe { return certain || !starts_line(p.tokens[i]) }
         certain = true
     }
 }
@@ -201,9 +183,7 @@ pub fn Parser.closure_starts_line(p: Parser, at: u64) -> bool {
 @inline(always)
 @overflow(wrap)
 pub fn Parser.tests_pattern(p: Parser, at: u64) -> bool {
-    if !(p.tokens[at].kind is .Is) {
-        return false
-    }
+    if !(p.tokens[at].kind is .Is) { return false }
     let next = p.tokens[at + 1]
     !starts_line(p.tokens[at]) || !(next.kind is .LParen && next.touches())
 }
@@ -256,13 +236,10 @@ pub fn Parser.attached(mut p: Parser, literals: bool) -> Shape fails { SyntaxErr
     loop {
         match p.kind() {
             .Dot => {
-                if p.starts_dot_literal() {
-                    break
-                }
+                if p.starts_dot_literal() { break }
                 let after = p.kind_at(2)
                 // A `.Name` at the start of a line would be a new value, so no break there.
-                let may_call = after is .LParen | .Lt | .LBrace
-                    && p.tokens[p.pos + 1].flags & UPPER == 0
+                let may_call = after is .LParen | .Lt | .LBrace && p.tokens[p.pos + 1].flags & UPPER == 0
                 let mark = Mark {
                     op: 0
                     slot: 0
@@ -290,9 +267,7 @@ pub fn Parser.attached(mut p: Parser, literals: bool) -> Shape fails { SyntaxErr
                     base = .SpliceField
                     continue
                 }
-                if !p.kind().is_member() {
-                    fail p.expected("a name after `.`")
-                }
+                if !p.kind().is_member() { fail p.expected("a name after `.`") }
                 p.take()
                 base = .Field
                 let calls = false
@@ -303,11 +278,7 @@ pub fn Parser.attached(mut p: Parser, literals: bool) -> Shape fails { SyntaxErr
                 if p.kind() is .LParen && !p.on_new_line() {
                     p.call(literals)?
                     calls = true
-                } else if literals
-                    && p.kind() is .LBrace
-                    && !p.on_new_line()
-                    && p.closure_follows()
-                {
+                } else if literals && p.kind() is .LBrace && !p.on_new_line() && p.closure_follows() {
                     p.gap = SPACE
                     p.brace_closure()?
                     calls = true
@@ -322,9 +293,7 @@ pub fn Parser.attached(mut p: Parser, literals: bool) -> Shape fails { SyntaxErr
                 }
             }
             .Text => {
-                if !path || !p.tokens[p.pos].touches() {
-                    break
-                }
+                if !path || !p.tokens[p.pos].touches() { break }
                 p.take()
                 path = false
                 base = .Other
@@ -335,9 +304,7 @@ pub fn Parser.attached(mut p: Parser, literals: bool) -> Shape fails { SyntaxErr
                 base = .Other
             }
             .Lt => {
-                if !(path || base is .Splice) || !p.type_args_follow() {
-                    break
-                }
+                if !(path || base is .Splice) || !p.type_args_follow() { break }
                 p.type_args()?
                 if path {
                     base = .Path
@@ -348,9 +315,7 @@ pub fn Parser.attached(mut p: Parser, literals: bool) -> Shape fails { SyntaxErr
                 }
             }
             .Colon => {
-                if p.quotes == 0 || !(p.kind_at(1) is .Colon) {
-                    break
-                }
+                if p.quotes == 0 || !(p.kind_at(1) is .Colon) { break }
                 p.take()
                 p.take()
                 p.type_args()?
@@ -360,18 +325,14 @@ pub fn Parser.attached(mut p: Parser, literals: bool) -> Shape fails { SyntaxErr
                 shape = .Call
             }
             .LParen => {
-                if p.on_new_line() {
-                    break
-                }
+                if p.on_new_line() { break }
                 p.call(literals)?
                 path = false
                 base = .Other
                 shape = .Call
             }
             .LBracket => {
-                if p.on_new_line() {
-                    break
-                }
+                if p.on_new_line() { break }
                 p.index()?
                 path = false
                 base = .Other
@@ -383,12 +344,7 @@ pub fn Parser.attached(mut p: Parser, literals: bool) -> Shape fails { SyntaxErr
                 base = .Other
             }
             .LBrace => {
-                if p.on_new_line()
-                    || base is .Other
-                    || !(literals || p.pos != word && p.tests_literal(base))
-                {
-                    break
-                }
+                if p.on_new_line() || base is .Other || !(literals || p.pos != word && p.tests_literal(base)) { break }
                 p.gap = SPACE
                 if literals && p.closure_follows() {
                     p.brace_closure()?
@@ -412,9 +368,7 @@ pub fn Parser.attached(mut p: Parser, literals: bool) -> Shape fails { SyntaxErr
 
 /// The arguments behind a quote's `$x<T>` or `x::<T>`, which are always a call, even from the next line.
 priv fn Parser.splice_call(mut p: Parser) fails { SyntaxError } {
-    if !(p.kind() is .LParen) {
-        fail p.expected("`(`")
-    }
+    if !(p.kind() is .LParen) { fail p.expected("`(`") }
     p.call_args()?
 }
 
@@ -430,9 +384,7 @@ pub fn Parser.starts_dot_literal(p: Parser) -> bool {
 /// before it.
 @overflow(wrap)
 pub fn Parser.tests_literal(mut p: Parser, base: Base) -> bool {
-    if !p.in_condition(0) {
-        return false
-    }
+    if !p.in_condition(0) { return false }
     let splices: Splices = if base is .Path { .BehindNames } else { .Anywhere }
     let end = p.pairs[p.pos].to_u64()
     let tested = p.tests_pattern(end + 1)
@@ -515,7 +467,7 @@ pub fn Parser.primary(mut p: Parser, literals: bool) -> Shape fails { SyntaxErro
         .While => {
             p.take_then_space()
             p.header()?
-            p.block(.Open)?
+            p.author_block()?
             return .Body
         }
         .Loop => return p.state_loop()?
@@ -537,44 +489,32 @@ pub fn Parser.primary(mut p: Parser, literals: bool) -> Shape fails { SyntaxErro
         _ => {}
     }
     if k >= .Assert && k <= .WithTimeout {
-        if p.expression_head(k, literals)? is .Some(shape) {
-            return shape
-        }
+        if p.expression_head(k, literals)? is .Some(shape) { return shape }
     }
-    if !k.is_name() {
-        fail p.expected("a value")
-    }
+    if !k.is_name() { fail p.expected("a value") }
     p.take()
     .Atom
 }
 
 /// `assert`, `fail`, `try` and the words that open a block, unless they only name something.
-pub fn Parser.expression_head(mut p: Parser, k: Kind, literals: bool) -> Option<Shape>
-    fails { SyntaxError }
-{
+pub fn Parser.expression_head(mut p: Parser, k: Kind, literals: bool) -> Option<Shape> fails { SyntaxError } {
     let next = p.kind_at(1)
     let opens = literals || p.word_opens(k)
     match k {
         .Assert => {
-            if !p.head_takes_operand() {
-                return .None
-            }
+            if !p.head_takes_operand() { return .None }
             p.take_then_space()
             let _ = p.inherit(if literals { .Value } else { .Condition })?
             return .Some(.Open)
         }
         .Fail => {
-            if !p.head_takes_operand() {
-                return .None
-            }
+            if !p.head_takes_operand() { return .None }
             p.take_then_space()
             let _ = p.inherit(if literals { .Value } else { .Condition })?
             return .Some(.Open)
         }
         .Try => {
-            if !p.head_takes_operand() {
-                return .None
-            }
+            if !p.head_takes_operand() { return .None }
             p.take_then_space()
             if !(p.kind() is .LBrace) {
                 let _ = p.coalesced_operand(literals)?
@@ -589,60 +529,46 @@ pub fn Parser.expression_head(mut p: Parser, k: Kind, literals: bool) -> Option<
             return .Some(.Body)
         }
         .Provide => {
-            if !(next is .LBrace) || (!literals && !p.second_brace_follows()) {
-                return .None
-            }
+            if !(next is .LBrace) || (!literals && !p.second_brace_follows()) { return .None }
             p.take_then_space()
             p.brace_items()?
             p.gap = SPACE
-            p.block(.Open)?
+            p.author_block()?
             return .Some(.Body)
         }
         .Scope | .WithTimeout => {
-            if !(next is .LParen | .LBrace)
-                || !opens
-                || p.quotes > 0
-                || (k is .WithTimeout && next is .LBrace)
-            {
+            if !(next is .LParen | .LBrace) || !opens || p.quotes > 0 || (k is .WithTimeout && next is .LBrace) {
                 return .None
             }
-            if next is .LParen && !(p.tokens[p.pairs[p.pos + 1].to_u64() + 1].kind is .LBrace) {
-                return .None
-            }
+            if next is .LParen && !(p.tokens[p.pairs[p.pos + 1].to_u64() + 1].kind is .LBrace) { return .None }
             p.take()
             if p.kind() is .LParen {
                 // Unlike a call, this takes no comma behind the value.
                 p.parens()?
             }
             p.gap = SPACE
-            p.block(.Open)?
+            p.author_block()?
             p.bare_fields = p.pos
             return .Some(.Body)
         }
         .Quote => {
-            if !(next is .LBrace) || !opens {
-                return .None
-            }
+            if !(next is .LBrace) || !opens { return .None }
             p.take_then_space()
             p.quotes += 1
-            p.block(.Open)?
+            p.author_block()?
             p.quotes -= 1
             p.bare_fields = p.pos
             return .Some(.Body)
         }
         .Fork => {
-            if !(next is .LBrace) || !opens || p.quotes > 0 {
-                return .None
-            }
+            if !(next is .LBrace) || !opens || p.quotes > 0 { return .None }
             p.take_then_space()
             p.block(.Inline)?
             p.bare_fields = p.pos
             return .Some(.Body)
         }
         _ => {
-            if !(next is .LBrace) || !opens || p.quotes > 0 {
-                return .None
-            }
+            if !(next is .LBrace) || !opens || p.quotes > 0 { return .None }
             p.take_then_space()
             p.brace_items()?
             p.bare_fields = p.pos
@@ -655,25 +581,17 @@ pub fn Parser.expression_head(mut p: Parser, k: Kind, literals: bool) -> Option<
 /// starts the body.
 @overflow(wrap)
 priv fn Parser.word_opens(mut p: Parser, k: Kind) -> bool {
-    if !p.in_condition(0) {
-        return false
-    }
+    if !p.in_condition(0) { return false }
     let open = p.pos + 1
     if p.tokens[open].kind is .LParen {
         open = p.pairs[open].to_u64() + 1
-        if !p.prefers_fields || !(k is .Scope | .WithTimeout) {
-            return false
-        }
+        if !p.prefers_fields || !(k is .Scope | .WithTimeout) { return false }
     }
-    if !(p.tokens[open].kind is .LBrace) {
-        return false
-    }
+    if !(p.tokens[open].kind is .LBrace) { return false }
     let behind = p.pairs[open].to_u64() + 1
     let tested = p.tests_pattern(behind)
     let body = p.tokens[behind]
-    if p.prefers_fields && (tested || body.kind is .LBrace && !starts_line(body)) {
-        return true
-    }
+    if p.prefers_fields && (tested || body.kind is .LBrace && !starts_line(body)) { return true }
     let lists = k is .All | .Race | .RaceOk
         && (tested || p.prefers_fields)
         && p.tokens[open + 1].kind.is_name()
@@ -699,17 +617,11 @@ pub fn Parser.coalesced_operand(mut p: Parser, literals: bool) -> Shape fails { 
             continue
         }
         let level = operator_level(k)
-        if level <= 1
-            || p.starts_statement(k)
-            || (k is .Gt && p.kind_at(1) is .Gt && p.kind_at(2) is .Assign)
-        {
+        if level <= 1 || p.starts_statement(k) || (k is .Gt && p.kind_at(1) is .Gt && p.kind_at(2) is .Assign) {
             return shape
         }
         p.take_operator()
-        while p.kind() is .Gt | .Assign
-            && p.tokens[p.pos].touches()
-            && p.tokens[p.pos - 1].kind is .Gt
-        {
+        while p.kind() is .Gt | .Assign && p.tokens[p.pos].touches() && p.tokens[p.pos - 1].kind is .Gt {
             p.take()
         }
         p.gap = SPACE
@@ -720,35 +632,24 @@ pub fn Parser.coalesced_operand(mut p: Parser, literals: bool) -> Shape fails { 
 /// Whether `assert`, `fail` or `try` at the cursor has an operand and isn't a name itself.
 pub fn Parser.head_takes_operand(p: Parser) -> bool {
     let next = p.tokens[p.pos + 1]
-    if next.kind is .Dot {
-        return !next.touches() && !starts_line(next)
-    }
-    if starts_line(next) && !(p.kind() is .Assert) {
-        return false
-    }
+    if next.kind is .Dot { return !next.touches() && !starts_line(next) }
+    if starts_line(next) && !(p.kind() is .Assert) { return false }
     if next.kind is .Question {
-        return !next.touches()
-            || p.kind() is .Assert
-            || p.kind_at(2) is .Number && !starts_line(p.tokens[p.pos + 2])
+        return !next.touches() || p.kind() is .Assert || p.kind_at(2) is .Number && !starts_line(p.tokens[p.pos + 2])
     }
     if next.kind is .Is {
         // `assert is` checks a value named `is`.
         return p.kind() is .Assert
     }
-    if next.kind is .OrOr {
-        return p.kind_at(2) is .Arrow && !(p.kind() is .Assert)
-    }
-    if p.kind() is .Assert
-        && next.kind is .LBrace | .Pipe | .For | .While | .Move | .Return | .Break | .Continue
-    {
+    if next.kind is .OrOr { return p.kind_at(2) is .Arrow && !(p.kind() is .Assert) }
+    if p.kind() is .Assert && next.kind is .LBrace | .Pipe | .For | .While | .Move | .Return | .Break | .Continue {
         return false
     }
     next.kind.is_name()
-        || next.kind is .Number | .Text | .Bytes | .CText | .Char | .Minus | .Bang | .Tilde
-            | .LParen
+        || next.kind is .Number | .Text | .Bytes | .CText | .Char | .Minus | .Bang | .Tilde | .LParen
         || next.kind is .LBracket | .LBrace | .Dollar | .Pipe
-        || next.kind is .SelfValue | .SelfType | .True | .False | .If | .Match | .Loop | .For
-            | .While | .Move | .Return | .Break | .Continue
+        || next.kind is .SelfValue | .SelfType | .True | .False | .If | .Match | .Loop | .For | .While | .Move | .Return
+            | .Break | .Continue
 }
 
 @overflow(wrap)
@@ -762,9 +663,7 @@ pub fn Parser.second_brace_follows(p: Parser) -> bool {
 /// The arguments of a call and a closure or block right after it.
 pub fn Parser.call(mut p: Parser, literals: bool) fails { SyntaxError } {
     p.call_args()?
-    if p.on_new_line() {
-        return
-    }
+    if p.on_new_line() { return }
     if p.kind() is .LBrace && literals {
         let width = p.width
         p.gap = SPACE
@@ -774,10 +673,7 @@ pub fn Parser.call(mut p: Parser, literals: bool) fails { SyntaxError } {
             p.block(.Inline)?
         }
         p.body_width = width + 2
-    } else if p.kind() is .Pipe
-        && (literals || p.prefers_fields && p.in_condition(0))
-        && p.typed_pipe_follows()
-    {
+    } else if p.kind() is .Pipe && (literals || p.prefers_fields && p.in_condition(0)) && p.typed_pipe_follows() {
         p.gap = SPACE
         let _ = p.pipe_closure(literals)?
     }
@@ -804,10 +700,7 @@ pub fn Parser.call_args(mut p: Parser) fails { SyntaxError } {
         return
     }
     let next = p.tokens[p.pos + 1]
-    if is_atom(p.kind())
-        && next.kind is .RParen
-        && (p.tokens[p.pos].flags | next.flags) & HAS_COMMENT == 0
-    {
+    if is_atom(p.kind()) && next.kind is .RParen && (p.tokens[p.pos].flags | next.flags) & HAS_COMMENT == 0 {
         p.take()
         p.take()
         p.body_width = NO_BODY
@@ -825,11 +718,7 @@ pub fn Parser.call_args(mut p: Parser) fails { SyntaxError } {
         let breaks = p.breaks
         let width = p.width
         let commented = p.tokens[p.pos].flags & HAS_COMMENT != 0
-        let shape = if p.on_new_line() && p.scan(.Argument) != .Unknown {
-            p.line_shape
-        } else {
-            p.argument()?
-        }
+        let shape = if p.on_new_line() && p.scan(.Argument) != .Unknown { p.line_shape } else { p.argument()? }
         count += 1
         if shape is .Body | .Closure {
             bodies += 1
@@ -850,12 +739,7 @@ pub fn Parser.call_args(mut p: Parser) fails { SyntaxError } {
     p.gap_before_close(SOFT)
     p.take()
     if hug && p.tokens[p.pos - 1].flags & HAS_COMMENT == 0 {
-        p.close_with(
-            g,
-            0,
-            if late { GROUP_HUG | GROUP_HUG_LATE } else { GROUP_HUG },
-            hug_width - g.width,
-        )
+        p.close_with(g, 0, if late { GROUP_HUG | GROUP_HUG_LATE } else { GROUP_HUG }, hug_width - g.width)
     } else {
         p.close_with(g, 0, 0, 0)
     }
@@ -949,9 +833,7 @@ pub fn Parser.parens(mut p: Parser) fails { SyntaxError } {
         p.body_width = head
         return
     }
-    if !(p.kind() is .Comma) {
-        fail p.expected("`,` or `)`")
-    }
+    if !(p.kind() is .Comma) { fail p.expected("`,` or `)`") }
     p.item_end(.RParen, true)?
     while !(p.kind() is .RParen) {
         let _ = p.expr()?
@@ -1069,9 +951,7 @@ priv fn Parser.filling(p: Parser, end: u64) -> Filling {
         let first = i
         if p.tokens[i].kind is .Minus {
             // On a new line without a comma before it, only a tight `-` starts a value.
-            if i > p.pos && !(p.tokens[i - 1].kind is .Comma) && !p.tokens[i + 1].touches() {
-                return no
-            }
+            if i > p.pos && !(p.tokens[i - 1].kind is .Comma) && !p.tokens[i + 1].touches() { return no }
             i += 1
         }
         let k = p.tokens[i].kind
@@ -1084,15 +964,11 @@ priv fn Parser.filling(p: Parser, end: u64) -> Filling {
             while p.tokens[i].kind is .Word && i + 2 < end && p.path_goes_on(i + 1) {
                 i += 2
             }
-            if !(p.tokens[i].kind is .Word | .Text | .True | .False) {
-                return no
-            }
+            if !(p.tokens[i].kind is .Word | .Text | .True | .False) { return no }
         } else {
             return no
         }
-        if p.tokens[i].flags & ODD != 0 {
-            return no
-        }
+        if p.tokens[i].flags & ODD != 0 { return no }
         let size: u64 = 0
         for t in p.tokens[first..i + 1] {
             size += (t.hi - t.lo).to_u64()
@@ -1108,9 +984,7 @@ priv fn Parser.filling(p: Parser, end: u64) -> Filling {
             return no
         }
     }
-    if count < 3 || long && numbers * 2 < count {
-        return no
-    }
+    if count < 3 || long && numbers * 2 < count { return no }
     grid = grid && per_row > 1 && items <= per_row
     // Every line ends in a comma, without the space after it.
     Filling { fills: true, row: if grid { std.num.max(widest, width) - 1 } else { 0 } }
@@ -1135,9 +1009,7 @@ pub fn Parser.for_source(mut p: Parser, literals: bool) fails { SyntaxError } {
         p.take_then_space()
         p.typ()?
     }
-    if !(p.kind() is .In) {
-        fail p.expected("`in`")
-    }
+    if !(p.kind() is .In) { fail p.expected("`in`") }
     p.take_spaced()
     p.gap = SPACE
     if p.kind() is .Move | .Mut {

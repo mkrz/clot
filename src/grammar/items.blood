@@ -15,9 +15,7 @@ pub fn Parser.file(mut p: Parser) fails { SyntaxError } {
     let first = p.kind()
     if first is .Word || (first is .Dot && p.kind_at(1) is .Word) {
         let _ = p.expr()?
-        if !(p.kind() is .End) {
-            fail p.expected("the end of the file")
-        }
+        if !(p.kind() is .End) { fail p.expected("the end of the file") }
         return
     }
     while !(p.kind() is .End) {
@@ -72,9 +70,7 @@ pub fn Parser.item(mut p: Parser, owner: Owner) fails { SyntaxError } {
     while p.kind() is .Linear | .Shareable | .Extern {
         p.take_then_space()
     }
-    if !(owner is .File) && !(p.kind() is .Fn) {
-        fail p.expected("`fn`")
-    }
+    if !(owner is .File) && !(p.kind() is .Fn) { fail p.expected("`fn`") }
     match p.kind() {
         .Fn => p.function(owner)?
         .Struct => {
@@ -97,9 +93,7 @@ pub fn Parser.item(mut p: Parser, owner: Owner) fails { SyntaxError } {
         .Type => {
             p.take_then_space()
             p.path()?
-            if !(p.kind() is .Assign) {
-                fail p.expected("`=`")
-            }
+            if !(p.kind() is .Assign) { fail p.expected("`=`") }
             p.take_spaced()
             p.gap = SPACE
             p.typ()?
@@ -145,9 +139,7 @@ pub fn Parser.item_head(mut p: Parser) fails { SyntaxError } {
 
 /// ` = value`.
 pub fn Parser.item_value(mut p: Parser) fails { SyntaxError } {
-    if !(p.kind() is .Assign) {
-        fail p.expected("`=`")
-    }
+    if !(p.kind() is .Assign) { fail p.expected("`=`") }
     p.take_spaced()
     p.gap = SPACE
     let _ = p.expr()?
@@ -155,9 +147,7 @@ pub fn Parser.item_value(mut p: Parser) fails { SyntaxError } {
 
 /// `<T: A + B, U = X>`.
 pub fn Parser.generics(mut p: Parser) fails { SyntaxError } {
-    if !(p.kind() is .Lt) {
-        return
-    }
+    if !(p.kind() is .Lt) { return }
     p.take()
     while !(p.kind() is .Gt) {
         p.name()?
@@ -168,9 +158,7 @@ pub fn Parser.generics(mut p: Parser) fails { SyntaxError } {
                     p.take()
                 }
                 p.typ()?
-                if !(p.kind() is .Plus) {
-                    break
-                }
+                if !(p.kind() is .Plus) { break }
                 p.take_spaced()
                 p.gap = SPACE
             }
@@ -189,9 +177,7 @@ pub fn Parser.generics(mut p: Parser) fails { SyntaxError } {
 /// A body that always opens.
 pub fn Parser.open_body(mut p: Parser, what: str) -> bool fails { SyntaxError } {
     p.gap = SPACE
-    if !(p.kind() is .LBrace) {
-        fail p.expected(what)
-    }
+    if !(p.kind() is .LBrace) { fail p.expected(what) }
     p.open_brace()?
     if p.kind() is .RBrace && p.tokens[p.pos].flags & HAS_COMMENT == 0 {
         p.take()
@@ -217,9 +203,7 @@ pub fn Parser.line_field_end(mut p: Parser) fails { SyntaxError } {
         p.comma(0)
         return
     }
-    if !at_comma && !p.on_new_line() {
-        fail p.expected("`,` or a new line")
-    }
+    if !at_comma && !p.on_new_line() { fail p.expected("`,` or a new line") }
     if p.goes_on(next) {
         p.comma(ALWAYS)
     } else {
@@ -240,9 +224,7 @@ pub fn Parser.fields(mut p: Parser) fails { SyntaxError } {
         p.gap = SPACE
         return p.inline_body(false)?
     }
-    if !p.open_body("the fields")? {
-        return
-    }
+    if !p.open_body("the fields")? { return }
     while !(p.kind() is .RBrace) {
         if !(p.scan(.Declared) is .Line) {
             p.field()?
@@ -269,9 +251,7 @@ pub fn Parser.variants(mut p: Parser) fails { SyntaxError } {
         p.gap = SPACE
         return p.inline_body(true)?
     }
-    if !p.open_body("the variants")? {
-        return
-    }
+    if !p.open_body("the variants")? { return }
     while !(p.kind() is .RBrace) {
         p.variant()?
         p.line_field_end()?
@@ -322,9 +302,7 @@ pub fn Parser.inline_body(mut p: Parser, variants: bool) fails { SyntaxError } {
 }
 
 pub fn Parser.members(mut p: Parser, owner: Owner) fails { SyntaxError } {
-    if !p.open_body("the members")? {
-        return
-    }
+    if !p.open_body("the members")? { return }
     while !(p.kind() is .RBrace) {
         if p.kind() is .Range {
             p.take()
@@ -368,9 +346,7 @@ pub fn Parser.test(mut p: Parser) fails { SyntaxError } {
 
 /// ` = { A, B }`. Only commas separate a bundle's layers.
 pub fn Parser.bundle(mut p: Parser) fails { SyntaxError } {
-    if !(p.kind() is .Assign) {
-        fail p.expected("`=`")
-    }
+    if !(p.kind() is .Assign) { fail p.expected("`=`") }
     p.take_spaced()
     p.gap = SPACE
     p.expect(.LBrace, "`{`")?
@@ -421,9 +397,7 @@ pub fn Parser.implementation(mut p: Parser) fails { SyntaxError } {
     p.generics()?
     p.gap = SPACE
     p.typ()?
-    if !(p.kind() is .For) {
-        fail p.expected("`for`")
-    }
+    if !(p.kind() is .For) { fail p.expected("`for`") }
     p.take_spaced()
     p.gap = SPACE
     p.typ()?
@@ -510,11 +484,7 @@ pub fn Parser.function(mut p: Parser, owner: Owner) fails { SyntaxError } {
     p.generics()?
     p.params()?
     // The parameters break before the result type does, so their tail runs to its end.
-    let params: Option<Closed> = if p.closed.len() > 0 {
-        .Some(p.closed[p.closed.len() - 1])
-    } else {
-        .None
-    }
+    let params: Option<Closed> = if p.closed.len() > 0 { .Some(p.closed[p.closed.len() - 1]) } else { .None }
     p.closed.clear()
     if p.kind() is .Arrow {
         p.result_type()?
@@ -584,5 +554,9 @@ pub fn Parser.function(mut p: Parser, owner: Owner) fails { SyntaxError } {
     }
     if params is .Some(c) {
         set_tail(mut p.ops, c, width, 0)
+        p.ops[c.op] |= GROUP_SIGNATURE
+    }
+    if clauses is .Some(g) {
+        p.ops[g.op] |= GROUP_SIGNATURE
     }
 }

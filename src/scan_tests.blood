@@ -49,9 +49,7 @@ priv fn sample(kind: Kind) -> str {
         .Buf => "buf"
         _ => {
             for (text, known) in WORDS {
-                if known == kind {
-                    return text.clone()
-                }
+                if known == kind { return text.clone() }
             }
             ""
         }
@@ -61,10 +59,9 @@ priv fn sample(kind: Kind) -> str {
 /// Every kind once, found through the lexer's own tables.
 priv fn all_kinds() -> Vec<Kind> {
     let kinds: Vec<Kind> = [
-        .Word, .Number, .Text, .Bytes, .CText, .Char, .LParen, .RParen, .LBracket, .RBracket,
-        .LBrace, .RBrace, .Comma, .Colon, .Dot, .Question, .Assign, .OpAssign, .Range, .FatArrow,
-        .Lt, .Gt, .Plus, .Minus, .Star, .Slash, .Percent, .Amp, .Pipe, .Caret, .Bang, .Tilde, .EqEq,
-        .NotEq, .LtEq, .Shl, .AndAnd, .OrOr, .Coalesce,
+        .Word, .Number, .Text, .Bytes, .CText, .Char, .LParen, .RParen, .LBracket, .RBracket, .LBrace, .RBrace, .Comma,
+        .Colon, .Dot, .Question, .Assign, .OpAssign, .Range, .FatArrow, .Lt, .Gt, .Plus, .Minus, .Star, .Slash,
+        .Percent, .Amp, .Pipe, .Caret, .Bang, .Tilde, .EqEq, .NotEq, .LtEq, .Shl, .AndAnd, .OrOr, .Coalesce,
     ]
     for (_, kind) in WORDS {
         kinds.push(kind)
@@ -81,13 +78,7 @@ priv fn draw(mut seed: u64, below: u64) -> u64 {
 
 /// Writes a random line that the table accepts, or `""` when the walk got stuck. The tables come in
 /// as views: a debug build copies a constant each time an index reads from it.
-priv fn random_line(
-    mut seed: u64,
-    start: LineStart,
-    kinds: [Kind],
-    steps: [u32],
-    resumes: [u32],
-) -> str {
+priv fn random_line(mut seed: u64, start: LineStart, kinds: [Kind], steps: [u32], resumes: [u32]) -> str {
     let line: str = ""
     let at = start_state(start)
     let stack: Vec<u32> = []
@@ -100,14 +91,10 @@ priv fn random_line(
                 choices.push(k)
             }
         }
-        if choices.is_empty() {
-            return ""
-        }
+        if choices.is_empty() { return "" }
         let kind = choices[draw(mut seed, choices.len())]
         let step = steps[at * KIND_COUNT + kind.index()]
-        if step & STOP != 0 {
-            break
-        }
+        if step & STOP != 0 { break }
         if step & WANT_SPACE != 0 && count > 0 {
             line.push(" ")
         }
@@ -116,9 +103,7 @@ priv fn random_line(
             stack.push(if kind is .Lt { resumes[at] >> 16 } else { resumes[at] & 0xFFFF })
         }
         at = if step & POP != 0 { (stack.pop() ?? 0).to_u64() } else { (step & NEXT_MASK).to_u64() }
-        if stack.is_empty() && count > 2 && draw(mut seed, 3) == 0 {
-            break
-        }
+        if stack.is_empty() && count > 2 && draw(mut seed, 3) == 0 { break }
     }
     if stack.is_empty() {
         line
@@ -172,9 +157,7 @@ test "the parser agrees with every line the scanner knows" {
     ] {
         for _ in 0..2000 {
             let line = random_line(mut seed, start, kinds, STEPS, RESUMES)
-            if line == "" {
-                continue
-            }
+            if line == "" { continue }
             let text = around(start, line)
             let fast = outcome(mut scanning, text)
             assert fast == outcome(mut parsing, text)

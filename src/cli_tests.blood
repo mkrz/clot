@@ -91,10 +91,8 @@ test "a broken file is reported, left alone and doesn't stop the others" {
         assert run(["/w"]) == 2
         assert std.sys.Fs.read_text("/w/a.blood")? == "fn a() {}\n"
         assert std.sys.Fs.read_text("/w/bad.blood")? == "fn  b( {\n"
-        assert std.sys.Stdio.Capture.stderr_text()?
-            == "/w/bad.blood:1:8: this bracket is never closed\n"
-        assert std.sys.Stdio.Capture.stdout_text()?
-            == "1 file clotted.\n1 file could not be formatted\n"
+        assert std.sys.Stdio.Capture.stderr_text()? == "/w/bad.blood:1:8: this bracket is never closed\n"
+        assert std.sys.Stdio.Capture.stdout_text()? == "1 file clotted.\n1 file could not be formatted\n"
     }
 }
 
@@ -106,8 +104,7 @@ test "the nearest config wins and a bad one stops the run" {
         put("/w/sub/deep/a.blood", "fn a() { b(); c() }\n")?
         assert run(["/w"]) == 0
         assert std.sys.Fs.read_text("/w/a.blood")? == "fn a() {\n  b()\n  c()\n}\n"
-        assert std.sys.Fs.read_text("/w/sub/deep/a.blood")?
-            == "fn a() {\n        b()\n        c()\n}\n"
+        assert std.sys.Fs.read_text("/w/sub/deep/a.blood")? == "fn a() {\n        b()\n        c()\n}\n"
         put("/w/sub/.clot.blood", "Clot { indent: 8 }\n")?
         put("/w/a.blood", "fn  a() {}\n")?
         assert run(["/w"]) == 2

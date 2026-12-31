@@ -7,7 +7,9 @@ namespace clot
 /// The style, as `clot.blood` sets it.
 @derive(Copy, Eq, Show)
 pub struct Style {
-    pub line_width: u64 = 100
+    pub line_width: u64 = 120
+    /// A function's whole signature stays on one line up to here, past the line's width.
+    pub signature_width: u64 = 200
     pub indent_width: u64 = 4
     pub use_tabs: bool = false
     pub crlf: bool = false
@@ -109,9 +111,7 @@ priv const TABS: [u8; 16] = b"\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t"
 @overflow(wrap)
 pub fn Printer.write_gap(mut w: Printer, src: [u8], style: Style) {
     w.changed = true
-    if w.check_only {
-        return
-    }
+    if w.check_only { return }
     w.flush(src)
     let n = w.breaks
     while n > 0 {
@@ -146,20 +146,9 @@ pub fn Printer.flush(mut w: Printer, src: [u8]) {
 /// Whether the source has exactly the decided gap before byte `lo`.
 @inline(always)
 @overflow(wrap)
-pub fn Printer.gap_matches(
-    w: Printer,
-    src: [u8],
-    lo: u64,
-    gap: u8,
-    plain: bool,
-    style: Style,
-) -> bool {
-    if w.breaks == 0 {
-        return lo - w.run_hi == w.spaces && (w.spaces == 0 || src[w.run_hi] == ' ')
-    }
-    if !plain || style.crlf || style.use_tabs {
-        return w.same_blanks(src[w.run_hi..lo], style)
-    }
+pub fn Printer.gap_matches(w: Printer, src: [u8], lo: u64, gap: u8, plain: bool, style: Style) -> bool {
+    if w.breaks == 0 { return lo - w.run_hi == w.spaces && (w.spaces == 0 || src[w.run_hi] == ' ') }
+    if !plain || style.crlf || style.use_tabs { return w.same_blanks(src[w.run_hi..lo], style) }
     lo - w.run_hi == w.breaks + w.spaces
         && line_breaks(gap) == w.breaks
         && src[w.run_hi] == '\n'
@@ -174,28 +163,16 @@ pub fn Printer.same_blanks(w: Printer, blanks: [u8], style: Style) -> bool {
     let at: u64 = 0
     for i in 0..w.breaks {
         if style.crlf {
-            if at >= blanks.len() || blanks[at] != '\r' {
-                return false
-            }
+            if at >= blanks.len() || blanks[at] != '\r' { return false }
             at += 1
         }
-        if at >= blanks.len() || blanks[at] != '\n' {
-            return false
-        }
+        if at >= blanks.len() || blanks[at] != '\n' { return false }
         at += 1
     }
-    let (blank, count): (u8, u64) = if style.use_tabs {
-        ('\t', w.spaces / style.indent_width)
-    } else {
-        (' ', w.spaces)
-    }
-    if blanks.len() - at != count {
-        return false
-    }
+    let (blank, count): (u8, u64) = if style.use_tabs { ('\t', w.spaces / style.indent_width) } else { (' ', w.spaces) }
+    if blanks.len() - at != count { return false }
     for b in blanks[at..] {
-        if b != blank {
-            return false
-        }
+        if b != blank { return false }
     }
     true
 }
@@ -210,15 +187,7 @@ pub fn Printer.push_line_end(mut w: Printer, style: Style) {
 
 /// Puts the source bytes `lo..hi` after the decided gap.
 @inline(always)
-pub fn Printer.put(
-    mut w: Printer,
-    src: [u8],
-    lo: u64,
-    hi: u64,
-    gap: u8,
-    plain: bool,
-    style: Style,
-) {
+pub fn Printer.put(mut w: Printer, src: [u8], lo: u64, hi: u64, gap: u8, plain: bool, style: Style) {
     if !w.gap_matches(src, lo, gap, plain, style) {
         w.write_gap(src, style)
         w.run_lo = lo
@@ -249,9 +218,7 @@ pub fn Printer.gap(mut w: Printer, src: [u8], found: Lexed, step: u64, style: St
         w.gap_with_comments(src, found, gap, style)
         return
     }
-    if gap == TIGHT {
-        return
-    }
+    if gap == TIGHT { return }
     if gap == SPACE {
         w.spaces = 1
         w.column += 1
@@ -271,11 +238,7 @@ pub fn Printer.gap(mut w: Printer, src: [u8], found: Lexed, step: u64, style: St
             return
         }
     }
-    if gap <= SOFT_SPACE
-        && step >> FILL_SHIFT != 0
-        && w.closer != NO_CLOSER
-        && w.glued(step, style)
-    {
+    if gap <= SOFT_SPACE && step >> FILL_SHIFT != 0 && w.closer != NO_CLOSER && w.glued(step, style) {
         w.spaces = (gap >> 4) & 1
         w.column += w.spaces
         return
@@ -301,20 +264,11 @@ priv fn is_closer(k: Kind) -> bool { k is .RParen | .RBracket | .RBrace }
 @overflow(wrap)
 priv fn Printer.glued(mut w: Printer, step: u64, style: Style) -> bool {
     let rest = (step >> FILL_SHIFT) & FLAT_MAX
-    if step & GLUE_BRACE != 0 {
-        return w.closer == w.indent && w.column + rest + w.tail <= style.line_width
-    }
-    if w.closer + 1 != w.indent {
-        return false
-    }
-    if rest != 0 && w.column + rest + w.tail <= style.line_width {
-        return true
-    }
+    if step & GLUE_BRACE != 0 { return w.closer == w.indent && w.column + rest + w.tail <= style.line_width }
+    if w.closer + 1 != w.indent { return false }
+    if rest != 0 && w.column + rest + w.tail <= style.line_width { return true }
     let head = (step >> GLUE_HEAD_SHIFT) & HEAD_MAX
-    if head == 0
-        || w.column + head > style.line_width
-        || rest != 0 && w.fits_below(w.indent, rest, w.tail, style)
-    {
+    if head == 0 || w.column + head > style.line_width || rest != 0 && w.fits_below(w.indent, rest, w.tail, style) {
         return false
     }
     // From here on the chain is like one that hugs its right side from the start.
@@ -353,10 +307,7 @@ pub fn Printer.gap_with_comments(mut w: Printer, src: [u8], found: Lexed, gap: u
                 w.breaks = 0
                 w.spaces = 0
             } else {
-                w.new_line(
-                    c.gap >= BLANK_LINE && (!first || keeps_blank || (at_close && gap >= SOFT)),
-                    style,
-                )
+                w.new_line(c.gap >= BLANK_LINE && (!first || keeps_blank || (at_close && gap >= SOFT)), style)
             }
             w.put(src, c.lo.to_u64(), c.hi.to_u64(), c.gap, found.plain_blanks, style)
             first = false
@@ -437,9 +388,7 @@ pub fn Printer.comma(mut w: Printer, src: [u8], found: Lexed, step: u64, style: 
 @overflow(wrap)
 pub fn Printer.open(mut w: Printer, step: u64, next: u64, style: Style) {
     w.frames.push(Frame { mode: w.mode, tail: w.tail })
-    if w.mode is .Flat {
-        return
-    }
+    if w.mode is .Flat { return }
     let tail = (step >> TAIL_SHIFT) & TAIL_MAX
     if step & GROUP_LAST != 0 && w.mode is .Hugged {
         tail = (if tail == 0 { 1 } else { tail }) + w.tail
@@ -453,8 +402,7 @@ pub fn Printer.open(mut w: Printer, step: u64, next: u64, style: Style) {
     } else if step & GROUP_HUG != 0
         && step >> HEAD_SHIFT <= left
         && (
-            step & GROUP_HUG_LATE == 0
-                || (w.indent + 1) * style.indent_width + (next >> LAST_SHIFT) >= style.line_width
+            step & GROUP_HUG_LATE == 0 || (w.indent + 1) * style.indent_width + (next >> LAST_SHIFT) >= style.line_width
         )
     {
         .Hugged
@@ -483,26 +431,15 @@ priv fn Printer.special_shift(mut w: Printer, step: u64) {
 /// How to print a function's body, or a chain of one operator with a bracketed right side.
 @inline(never)
 @overflow(wrap)
-priv fn Printer.special_mode(
-    w: Printer,
-    step: u64,
-    flat: u64,
-    tail: u64,
-    left: u64,
-    style: Style,
-) -> Mode {
-    if step & GROUP_BODY != 0 && w.lines != w.signature {
-        return .Broken
+priv fn Printer.special_mode(w: Printer, step: u64, flat: u64, tail: u64, left: u64, style: Style) -> Mode {
+    if step & GROUP_SIGNATURE == GROUP_SIGNATURE {
+        let fits = w.column + flat + tail <= std.num.max(style.line_width, style.signature_width)
+        return if step & GROUP_HARD == 0 && fits { .Flat } else { .Broken }
     }
-    if step & GROUP_HARD == 0 && flat + tail <= left {
-        return .Flat
-    }
-    if step & GROUP_BODY != 0 {
-        return .Broken
-    }
-    if step & GROUP_HUG_LATE != 0
-        && w.fits_below(w.indent + 1, (step >> RIGHT_SHIFT) & SIDE_MAX, tail, style)
-    {
+    if step & GROUP_BODY != 0 && w.lines != w.signature { return .Broken }
+    if step & GROUP_HARD == 0 && flat + tail <= left { return .Flat }
+    if step & GROUP_BODY != 0 { return .Broken }
+    if step & GROUP_HUG_LATE != 0 && w.fits_below(w.indent + 1, (step >> RIGHT_SHIFT) & SIDE_MAX, tail, style) {
         return .Broken
     }
     if (step >> HEAD_SHIFT) & SIDE_MAX <= left {
@@ -551,22 +488,14 @@ pub fn Printer.print(mut w: Printer, src: [u8], n: u64, found: Lexed, ops: [u64]
                 let count = (step >> KEEP_TOKENS_SHIFT) & KEEP_MAX
                 let first = found.tokens[w.token]
                 let last = found.tokens[w.token + count - 1]
-                let width = (last.hi - first.lo).to_u64()
-                    + ((step >> KEEP_TAIL_SHIFT) & KEEP_TAIL_MASK)
+                let width = (last.hi - first.lo).to_u64() + ((step >> KEEP_TAIL_SHIFT) & KEEP_TAIL_MASK)
                 if w.column + width > style.line_width {
                     if step >> KEEP_STEPS_SHIFT == 0 {
                         w.overflowed = true
                         return
                     }
                 } else {
-                    w.put(
-                        src,
-                        first.lo.to_u64(),
-                        last.hi.to_u64(),
-                        first.gap,
-                        found.plain_blanks,
-                        style,
-                    )
+                    w.put(src, first.lo.to_u64(), last.hi.to_u64(), first.gap, found.plain_blanks, style)
                     w.column += (last.hi - first.lo).to_u64()
                     w.token += count
                     i += step >> KEEP_STEPS_SHIFT
@@ -575,9 +504,7 @@ pub fn Printer.print(mut w: Printer, src: [u8], n: u64, found: Lexed, ops: [u64]
             OP_DROP => w.drop_token(src, found, style)
             _ => {}
         }
-        if w.changed && w.check_only {
-            return
-        }
+        if w.changed && w.check_only { return }
     }
     w.finish(src, n, found, style)
 }

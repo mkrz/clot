@@ -16,9 +16,7 @@ pub enum BlockStyle {
 /// Takes the `{` of a block, below the header if that had to break.
 @inline(always)
 pub fn Parser.open_brace(mut p: Parser) fails { SyntaxError } {
-    if !(p.kind() is .LBrace) {
-        fail p.expected("`{`")
-    }
+    if !(p.kind() is .LBrace) { fail p.expected("`{`") }
     // `if try {` would read the braces as the operand of `try`.
     let stays = p.on_new_line() && p.after_head_name() || p.body_below == p.pos
     if p.header is .Some(g) {
@@ -56,10 +54,7 @@ pub fn Parser.open_brace(mut p: Parser) fails { SyntaxError } {
 pub fn Parser.header(mut p: Parser) fails { SyntaxError } {
     // If the keyword starts a line without starting a statement, it will move up a line.
     let keyword = p.pos - 1
-    if (p.statement == keyword || !starts_line(p.tokens[keyword]))
-        && p.closed.len() == 0
-        && p.scan(.Header) is .Brace
-    {
+    if (p.statement == keyword || !starts_line(p.tokens[keyword])) && p.closed.len() == 0 && p.scan(.Header) is .Brace {
         p.gap = SPACE
         return
     }
@@ -122,7 +117,8 @@ pub fn Parser.block_rest(mut p: Parser, style: BlockStyle) fails { SyntaxError }
         p.breaks += 1
     }
     p.ops.push(OP_SHIFT | DEDENT)
-    p.gap_before_close(SOFT_SPACE)
+    // Broken like this, the last statement ends its line, so nothing has to fit behind it.
+    p.gap = SOFT_SPACE
     p.take()
     if group is .Some(g) {
         p.close_with(g, 0, if style is .Function { GROUP_BODY } else { 0 }, 0)
@@ -137,17 +133,17 @@ pub fn Parser.statements(mut p: Parser) fails { SyntaxError } {
             let line = p.begin()
             p.one_statement()?
             p.end(line, p.separator_tail())
+            if p.bare_if == p.pos {
+                // Control flow never shares a line with the function or arm around it.
+                p.breaks += 1
+            }
         }
         let ended = p.kind() is .Semi
         if ended {
             p.semicolon()
         }
-        if p.kind() is .RBrace {
-            return
-        }
-        if !ended && !p.on_new_line() {
-            fail p.expected("a new line or `;`")
-        }
+        if p.kind() is .RBrace { return }
+        if !ended && !p.on_new_line() { fail p.expected("a new line or `;`") }
         p.gap = HARD_ITEM
     }
 }
@@ -219,9 +215,7 @@ pub fn Parser.let_statement(mut p: Parser) fails { SyntaxError } {
         p.take_then_space()
         p.typ()?
     }
-    if !(p.kind() is .Assign) {
-        fail p.expected("`=`")
-    }
+    if !(p.kind() is .Assign) { fail p.expected("`=`") }
     p.take_spaced()
     p.gap = SPACE
     let _ = p.expr()?
@@ -232,11 +226,35 @@ pub fn Parser.let_statement(mut p: Parser) fails { SyntaxError } {
     }
 }
 
+/// Whether the author kept the first statement of the body at the cursor on the `{`'s line.
+@inline(always)
+@overflow(wrap)
+pub fn Parser.body_shares_line(p: Parser) -> bool { p.kind() is .LBrace && !starts_line(p.tokens[p.pos + 1]) }
+
+/// Whether the body at the cursor starts with an exit such as `return` and has no `else`. If that is
+/// all it holds, it shares the condition's line, so a search for either shows both.
+@inline(always)
+@overflow(wrap)
+pub fn Parser.body_exits(p: Parser) -> bool {
+    p.kind() is .LBrace
+        && p.kind_at(1) is .Return | .Fail | .Break | .Continue
+        && !(p.tokens[p.pairs[p.pos].to_u64() + 1].kind is .Else)
+}
+
+/// The body of a loop, a `quote` or the like. It stays on one line if the author wrote it so and it
+/// fits.
+pub fn Parser.author_block(mut p: Parser) fails { SyntaxError } {
+    let style: BlockStyle = if p.body_shares_line() { .Inline } else { .Open }
+    p.block(style)?
+}
+
 /// `if a { .. } else if b { .. } else { .. }`. As a statement every branch opens. As a value the
 /// whole chain stays on one line if it fits and has no `else if`.
 @overflow(wrap)
 pub fn Parser.if_chain(mut p: Parser) fails { SyntaxError } {
-    let style: BlockStyle = if p.statement == p.pos { .Open } else { .Shared }
+    let stands_alone = p.statement == p.pos
+    let style: BlockStyle = if stands_alone { .Open } else { .Shared }
+    let first = true
     let group = p.open()
     let head: u64 = 0
     loop {
@@ -248,14 +266,18 @@ pub fn Parser.if_chain(mut p: Parser) fails { SyntaxError } {
         p.header()?
         p.condition = condition
         p.prefers_fields = prefers_fields
-        p.line_head = line
+        if first && style is .Open && (p.body_shares_line() || p.body_exits()) {
+            style = .Shared
+        } else {
+            p.line_head = line
+        }
+        first = false
         p.block(style)?
         if head == 0 {
             head = p.body_width
         }
-        if !(p.kind() is .Else) {
-            break
-        }
+        if !(p.kind() is .Else) { break }
+        stands_alone = false
         p.take_spaced()
         p.gap = SPACE
         if !(p.kind() is .If) {
@@ -266,16 +288,21 @@ pub fn Parser.if_chain(mut p: Parser) fails { SyntaxError } {
     }
     p.close_with(group, 0, 0, 0)
     p.body_width = head
+    if stands_alone {
+        p.bare_if = p.pos
+    }
 }
 
 pub fn Parser.for_loop(mut p: Parser) -> Shape fails { SyntaxError } {
     p.for_source(false)?
     p.gap = SPACE
-    p.block(.Open)?
+    p.author_block()?
     if p.kind() is .Else {
+        let head = p.body_width
         p.take_spaced()
         p.gap = SPACE
-        p.block(.Open)?
+        p.author_block()?
+        p.body_width = head
     }
     .Body
 }
@@ -297,9 +324,7 @@ pub fn Parser.state_loop(mut p: Parser) -> Shape fails { SyntaxError } {
                     p.take_then_space()
                     p.typ()?
                 }
-                if !(p.kind() is .Assign) {
-                    fail p.expected("`=`")
-                }
+                if !(p.kind() is .Assign) { fail p.expected("`=`") }
                 p.take_spaced()
                 p.gap = SPACE
                 let _ = p.expr()?
@@ -312,7 +337,7 @@ pub fn Parser.state_loop(mut p: Parser) -> Shape fails { SyntaxError } {
         }
         p.gap = SPACE
     }
-    p.block(.Open)?
+    p.author_block()?
     .Body
 }
 
@@ -321,19 +346,18 @@ pub fn Parser.state_loop(mut p: Parser) -> Shape fails { SyntaxError } {
 pub fn Parser.arms(mut p: Parser, catching: bool) fails { SyntaxError } {
     p.open_brace()?
     let head = p.width
-    if p.kind() is .RBrace {
-        fail p.expected("an arm")
-    }
+    if p.kind() is .RBrace { fail p.expected("an arm") }
     let g = p.open()
     p.ops.push(OP_SHIFT | INDENT)
-    if !catching {
+    if !catching && p.on_new_line() {
         p.breaks += 1
     }
+    let inline = !catching && !p.on_new_line()
     p.gap = SOFT_SPACE
     let count: u64 = 0
     while !(p.kind() is .RBrace) {
         count += 1
-        if count == 2 {
+        if count == 2 && !inline {
             p.breaks += 1
         }
         if p.kind() is .Range && p.quotes > 0 {
@@ -381,9 +405,7 @@ pub fn Parser.arm(mut p: Parser) fails { SyntaxError } {
         p.take_then_space()
         let _ = p.expr()?
     }
-    if !(p.kind() is .FatArrow) {
-        fail p.expected("`=>`")
-    }
+    if !(p.kind() is .FatArrow) { fail p.expected("`=>`") }
     p.take_spaced()
     if guarded {
         p.close_with(g, DEDENT, 0, 0)
@@ -416,26 +438,16 @@ pub fn Parser.closure_follows(p: Parser) -> bool {
         if p.tokens[i].kind is .Mut | .Move {
             i += 1
         }
-        if !(p.tokens[i].kind.is_name() || p.tokens[i].kind is .Wild) {
-            return false
-        }
+        if !(p.tokens[i].kind.is_name() || p.tokens[i].kind is .Wild) { return false }
         i += 1
         if p.tokens[i].kind is .Colon {
             i = skip_type(p.tokens, p.pairs, i + 1, 0)
-            if i == 0 {
-                return false
-            }
+            if i == 0 { return false }
         }
-        if p.tokens[i].kind is .FatArrow {
-            return true
-        }
-        if !(p.tokens[i].kind is .Comma) {
-            return false
-        }
+        if p.tokens[i].kind is .FatArrow { return true }
+        if !(p.tokens[i].kind is .Comma) { return false }
         i += 1
-        if p.tokens[i].kind is .FatArrow {
-            return true
-        }
+        if p.tokens[i].kind is .FatArrow { return true }
     }
 }
 

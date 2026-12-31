@@ -103,9 +103,7 @@ pub fn Parser.refuse_range(p: Parser) fails { SyntaxError } {
 
 @inline(always)
 pub fn Parser.member(mut p: Parser) fails { SyntaxError } {
-    if !p.kind().is_member() {
-        fail p.expected("a name after `.`")
-    }
+    if !p.kind().is_member() { fail p.expected("a name after `.`") }
     p.take()
 }
 
@@ -133,9 +131,7 @@ pub fn Parser.tuple_pattern(mut p: Parser, bare: bool) fails { SyntaxError } {
     while !(p.kind() is .RParen) {
         p.pattern(true)?
         count += 1
-        if count == 1 && p.kind() is .RParen {
-            break
-        }
+        if count == 1 && p.kind() is .RParen { break }
         p.item_end(.RParen, bare && count == 1)?
     }
     p.ops.push(OP_SHIFT | DEDENT)
@@ -153,9 +149,7 @@ pub fn Parser.item_end(mut p: Parser, close: Kind, lone_comma: bool) fails { Syn
         p.comma(if lone_comma { ALWAYS } else { COMMA_BROKEN })
         return
     }
-    if !at_comma && !p.on_new_line() {
-        fail p.expected("`,`")
-    }
+    if !at_comma && !p.on_new_line() { fail p.expected("`,`") }
     p.comma(ALWAYS)
     p.gap = SOFT_ITEM
 }
@@ -179,9 +173,7 @@ pub fn Parser.field_end(mut p: Parser, stays: bool) fails { SyntaxError } {
         p.comma(if stays && p.tokens[p.pos - 2].kind is .LBrace { ALWAYS } else { 0 })
         return
     }
-    if !at_comma && !p.on_new_line() {
-        fail p.expected("`,` or a new line")
-    }
+    if !at_comma && !p.on_new_line() { fail p.expected("`,` or a new line") }
     if stays || p.goes_on(next) {
         p.comma(ALWAYS)
     } else {
@@ -196,9 +188,7 @@ pub fn Parser.field_end(mut p: Parser, stays: bool) fails { SyntaxError } {
 /// `a < b` and then `c > (d)`.
 @overflow(wrap)
 pub fn Parser.joins_type_args(p: Parser, at: u64) -> bool {
-    if skip_type(p.tokens, p.pairs, p.last_less + 1, 0) != p.pos {
-        return false
-    }
+    if skip_type(p.tokens, p.pairs, p.last_less + 1, 0) != p.pos { return false }
     line_joins(p.tokens, p.pairs, at)
 }
 
@@ -222,22 +212,14 @@ pub fn Parser.goes_on(p: Parser, at: u64) -> bool {
         // As a name it needs the separator: `assert` takes its operand even from the next line.
         return true
     }
-    if next is .Range {
-        return last is .Number | .Char && p.ends_number_pattern()
-    }
-    if p.last_less > 0 && p.joins_type_args(at) {
-        return true
-    }
-    if next is .LParen {
-        return last is .Continue | .Scope | .WithTimeout
-    }
+    if next is .Range { return last is .Number | .Char && p.ends_number_pattern() }
+    if p.last_less > 0 && p.joins_type_args(at) { return true }
+    if next is .LParen { return last is .Continue | .Scope | .WithTimeout }
     if next is .Dot {
         let after = p.tokens[at + 1]
         return !(after.kind is .LBrace || after.flags & UPPER != 0)
     }
-    if next is .From | .Catch {
-        return p.tokens[at + 1].kind is .LBrace
-    }
+    if next is .From | .Catch { return p.tokens[at + 1].kind is .LBrace }
     (next >= .Question && next <= .Coalesce && !(next is .Range | .Bang | .Tilde | .Ellipsis))
         || next is .Is | .Fails | .LBrace | .Colon
 }
@@ -283,9 +265,7 @@ pub fn Parser.fields_follow(mut p: Parser) -> bool {
     let below = p.on_new_line()
     let body_below = starts_line(p.tokens[end + 1])
     let fields = p.reads_fields(p.brace_shape(open, .Never), below, body_below)
-    if !p.holds_names(open) {
-        return fields
-    }
+    if !p.holds_names(open) { return fields }
     if fields {
         p.bare_fields = end + 1
         // Only a comment keeps clot from putting both braces on the pattern's line.
@@ -309,12 +289,8 @@ pub fn Parser.fields_follow(mut p: Parser) -> bool {
 priv fn Parser.reads_fields(p: Parser, shape: BraceShape, below: bool, body_below: bool) -> bool {
     let behind = p.pairs[p.pos].to_u64() + 1
     let after = p.tokens[behind].kind
-    if after is .AndAnd | .OrOr {
-        return true
-    }
-    if after is .LBrace {
-        return !body_below || shape is .Fields || shape is .Names && !below && behind > p.pos + 2
-    }
+    if after is .AndAnd | .OrOr { return true }
+    if after is .LBrace { return !body_below || shape is .Fields || shape is .Names && !below && behind > p.pos + 2 }
     let tested = p.in_condition(1) && p.tests_pattern(behind)
     let prefers = p.in_condition(1) && p.prefers_fields
     match shape {
@@ -343,8 +319,7 @@ pub fn Parser.may_hold_fields(p: Parser, open: u64) -> bool {
     while p.tokens[i].kind is .Comma | .Semi || p.tokens[i].kind.is_name() {
         i += 1
     }
-    p.tokens[i].kind is .RBrace
-        || p.quotes > 0 && p.tokens[i].kind is .Range && p.tokens[i + 1].kind is .Dollar
+    p.tokens[i].kind is .RBrace || p.quotes > 0 && p.tokens[i].kind is .Range && p.tokens[i + 1].kind is .Dollar
 }
 
 /// Whether the first `{` of the condition at the cursor closes right before its first `is`. Then
@@ -360,9 +335,7 @@ pub fn Parser.starts_with_fields(p: Parser) -> bool {
             _ => { i += 1 }
         }
     }
-    if i == p.pos || !p.tests_pattern(p.pairs[i].to_u64() + 1) {
-        return false
-    }
+    if i == p.pos || !p.tests_pattern(p.pairs[i].to_u64() + 1) { return false }
     match p.tokens[i - 1].kind {
         .Text | .Bytes | .CText | .Char | .RBracket | .Question => false
         .Number | .True | .False => i > 1 && p.tokens[i - 2].kind is .Dot
@@ -373,9 +346,7 @@ pub fn Parser.starts_with_fields(p: Parser) -> bool {
 /// Whether the parser stands directly in an `if` condition, `deeper` levels down.
 @inline(always)
 @overflow(wrap)
-pub fn Parser.in_condition(p: Parser, deeper: u64) -> bool {
-    p.condition != 0 && p.depth == p.condition + deeper
-}
+pub fn Parser.in_condition(p: Parser, deeper: u64) -> bool { p.condition != 0 && p.depth == p.condition + deeper }
 
 /// What the first tokens after a `{` say about it.
 @derive(Copy, Eq)
@@ -403,29 +374,17 @@ pub fn Parser.brace_shape(p: Parser, open: u64, splices: Splices) -> BraceShape 
     let i = open + 1
     loop {
         let k = p.tokens[i].kind
-        if k is .RBrace {
-            return .Names
-        }
+        if k is .RBrace { return .Names }
         let next = p.tokens[i + 1]
         if k is .Range {
-            if p.quotes == 0 || !(next.kind is .Dollar) {
-                return .Fields
-            }
+            if p.quotes == 0 || !(next.kind is .Dollar) { return .Fields }
             let alone = i == open + 1
-            if splices is .Never || alone && !(splices is .Anywhere) {
-                return .Other
-            }
+            if splices is .Never || alone && !(splices is .Anywhere) { return .Other }
             return p.splice_shape(i + 1, !alone)
         }
-        if !k.is_name() || next.kind is .Colon && p.tokens[i + 2].kind is .Colon {
-            return .Other
-        }
-        if next.kind is .Comma | .Colon {
-            return .Fields
-        }
-        if !(next.kind is .RBrace) && !starts_line(next) {
-            return .Other
-        }
+        if !k.is_name() || next.kind is .Colon && p.tokens[i + 2].kind is .Colon { return .Other }
+        if next.kind is .Comma | .Colon { return .Fields }
+        if !(next.kind is .RBrace) && !starts_line(next) { return .Other }
         i += 1
     }
 }
@@ -434,21 +393,11 @@ pub fn Parser.brace_shape(p: Parser, open: u64, splices: Splices) -> BraceShape 
 /// rule. With `updates`, names stand before the splice.
 @overflow(wrap)
 pub fn Parser.splice_shape(p: Parser, dollar: u64, updates: bool) -> BraceShape {
-    let at = if p.tokens[dollar + 1].kind is .LParen {
-        p.pairs[dollar + 1].to_u64() + 1
-    } else {
-        dollar + 2
-    }
+    let at = if p.tokens[dollar + 1].kind is .LParen { p.pairs[dollar + 1].to_u64() + 1 } else { dollar + 2 }
     let next = p.tokens[at]
-    if next.kind is .RBrace {
-        return if starts_line(next) { .Names } else { .Fields }
-    }
-    if !updates || next.kind is .Semi {
-        return .Other
-    }
-    if next.kind is .Comma || !starts_line(next) {
-        return .Fields
-    }
+    if next.kind is .RBrace { return if starts_line(next) { .Names } else { .Fields } }
+    if !updates || next.kind is .Semi { return .Other }
+    if next.kind is .Comma || !starts_line(next) { return .Fields }
     let goes_on = match next.kind {
         .Dot => !(p.tokens[at + 1].kind is .LBrace || p.tokens[at + 1].flags & UPPER != 0)
         .Minus => !p.tokens[at + 1].touches()

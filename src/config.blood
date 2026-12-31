@@ -17,7 +17,7 @@ pub struct ConfigError {
     pub reason: str
 }
 
-/// Reads the text of a `clot.blood`: `Clot { line_width: 100 }`.
+/// Reads the text of a `clot.blood`: `Clot { line_width: 120 }`.
 pub fn Config.parse(text: str) -> Config fails { ConfigError } {
     let source = std.bytes.Bytes.new()
     source.push_str(text)
@@ -50,17 +50,13 @@ priv fn ConfigReader.wrong(r: ConfigReader, reason: str) -> ConfigError {
 }
 
 priv fn ConfigReader.expect(mut r: ConfigReader, kind: Kind, name: str) fails { ConfigError } {
-    if r.tokens[r.at].kind != kind {
-        fail r.wrong("expected $name")
-    }
+    if r.tokens[r.at].kind != kind { fail r.wrong("expected $name") }
     r.at += 1
 }
 
 priv fn ConfigReader.read(mut r: ConfigReader) -> Config fails { ConfigError } {
     let config = Config {}
-    if r.word() != "Clot" {
-        fail r.wrong("expected `Clot {`")
-    }
+    if r.word() != "Clot" { fail r.wrong("expected `Clot {`") }
     r.at += 1
     r.expect(.LBrace, "`{` after `Clot`")?
     while !(r.tokens[r.at].kind is .RBrace) {
@@ -89,6 +85,7 @@ priv fn ConfigReader.setting(mut r: ConfigReader, mut config: Config) fails { Co
     r.expect(.Colon, "`:` after `$name`")?
     match name {
         "line_width" => config.style.line_width = r.number(20, 400)?
+        "signature_width" => config.style.signature_width = r.number(20, 400)?
         "indent_width" => config.style.indent_width = r.number(1, 8)?
         "use_tabs" => config.style.use_tabs = r.flag()?
         "final_newline" => config.style.final_newline = r.flag()?
@@ -105,11 +102,7 @@ priv fn ConfigReader.setting(mut r: ConfigReader, mut config: Config) fails { Co
             r.expect(.LBracket, "a list like `[\"vendor/**\"]`")?
             while !(r.tokens[r.at].kind is .RBracket) {
                 let text = r.word()
-                if !text.starts_with("\"")
-                    || text.starts_with("\"\"\"")
-                    || text.contains("\\")
-                    || text.contains("$$")
-                {
+                if !text.starts_with("\"") || text.starts_with("\"\"\"") || text.contains("\\") || text.contains("$$") {
                     fail r.wrong("expected a pattern in plain quotes")
                 }
                 r.at += 1
@@ -120,25 +113,21 @@ priv fn ConfigReader.setting(mut r: ConfigReader, mut config: Config) fails { Co
         }
         _ => {
             r.at = name_at
-            fail r.wrong("`$name` is no setting; there are line_width, indent_width, use_tabs, line_ending, final_newline and ignore")
+            fail r.wrong("`$name` is no setting; there are line_width, signature_width, indent_width, use_tabs, line_ending, final_newline and ignore")
         }
     }
 }
 
 priv fn ConfigReader.number(mut r: ConfigReader, low: u64, high: u64) -> u64 fails { ConfigError } {
     let n = std.num.parse_u64(r.word()) ?? fail r.wrong("expected a number from $low to $high")
-    if n < low || n > high {
-        fail r.wrong("expected a number from $low to $high")
-    }
+    if n < low || n > high { fail r.wrong("expected a number from $low to $high") }
     r.at += 1
     n
 }
 
 priv fn ConfigReader.flag(mut r: ConfigReader) -> bool fails { ConfigError } {
     let on = r.tokens[r.at].kind is .True
-    if !on && !(r.tokens[r.at].kind is .False) {
-        fail r.wrong("expected `true` or `false`")
-    }
+    if !on && !(r.tokens[r.at].kind is .False) { fail r.wrong("expected `true` or `false`") }
     r.at += 1
     on
 }
@@ -157,9 +146,7 @@ pub fn line_of(text: str, at: u64) -> u64 {
 
 /// Whether `config` ignores the file at `path`, both seen from the same place.
 pub fn Config.ignores(config: Config, path: str) -> bool {
-    if config.ignore.is_empty() {
-        return false
-    }
+    if config.ignore.is_empty() { return false }
     let below = if path.starts_with("${config.folder}/") {
         path[config.folder.len() + 1..].clone()
     } else {
@@ -169,13 +156,9 @@ pub fn Config.ignores(config: Config, path: str) -> bool {
     let end = below.len()
     loop {
         let kind: walk.EntryKind = if end == below.len() { .File } else { .Dir }
-        if walk.excluded(config.ignore, below[..end].clone(), kind) {
-            return true
-        }
+        if walk.excluded(config.ignore, below[..end].clone(), kind) { return true }
         end = parent_end(below, end)
-        if end == 0 {
-            return false
-        }
+        if end == 0 { return false }
     }
 }
 
@@ -185,9 +168,7 @@ priv fn parent_end(path: str, end: u64) -> u64 {
     let i = end
     while i > 0 {
         i -= 1
-        if bytes[i] == '/' {
-            return i
-        }
+        if bytes[i] == '/' { return i }
     }
     0
 }
@@ -195,7 +176,8 @@ priv fn parent_end(path: str, end: u64) -> u64 {
 /// The text `clot --init` writes.
 pub const FIRST_CONFIG: str = """
     Clot {
-        line_width: 100
+        line_width: 120
+        signature_width: 200
         indent_width: 4
         use_tabs: false
         line_ending: .Lf
@@ -211,19 +193,13 @@ pub fn package_reads_its_folder(manifest: str) -> bool {
     source.push_str(manifest)
     source.resize(manifest.len() + PADDING, 0)
     let found = Lexed {}
-    try { lex(source.view_of(), manifest.len(), mut found)? } catch {
-        SyntaxError { .. } => return true
-    }
+    try { lex(source.view_of(), manifest.len(), mut found)? } catch { SyntaxError { .. } => return true }
     for i in 0..found.tokens.len() - 2 {
         let name = text_of(manifest, found.tokens[i])
         if found.tokens[i + 1].kind is .Colon {
             let value = text_of(manifest, found.tokens[i + 2])
-            if name == "src" {
-                return value == "\".\"" || value == "\"\""
-            }
-            if name == "unloaded" && manifest.contains("\"clot.blood\"") {
-                return false
-            }
+            if name == "src" { return value == "\".\"" || value == "\"\"" }
+            if name == "unloaded" && manifest.contains("\"clot.blood\"") { return false }
         }
     }
     true

@@ -36,8 +36,7 @@ pub struct ChainStart {
 /// with what follows, it could become the word that starts an expression.
 @overflow(wrap)
 pub fn Parser.after_head_name(p: Parser) -> bool {
-    p.tokens[p.pos - 1].kind is .Try | .Fail
-        && !(p.pos > 1 && p.tokens[p.pos - 2].kind is .Dot | .Is)
+    p.tokens[p.pos - 1].kind is .Try | .Fail && !(p.pos > 1 && p.tokens[p.pos - 2].kind is .Dot | .Is)
 }
 
 /// Whether the source's line break before the operator at the cursor has to stay. On one line,
@@ -95,10 +94,7 @@ pub fn Parser.mark_operator(mut p: Parser, level: u64) {
     p.take()
     if level == 6 || level == 10 {
         // `>=`, `>>` and `>>=` arrive as single tokens that touch.
-        while (p.kind() is .Gt | .Assign)
-            && p.tokens[p.pos].touches()
-            && p.tokens[p.pos - 1].kind is .Gt
-        {
+        while (p.kind() is .Gt | .Assign) && p.tokens[p.pos].touches() && p.tokens[p.pos - 1].kind is .Gt {
             p.take()
         }
     }
@@ -122,11 +118,7 @@ priv fn is_fixed(ops: [u64], m: Mark) -> bool { ops[m.op] & GAP_MASK == HARD }
 @overflow(wrap)
 priv fn soften_operator(mut ops: Vec<u64>, m: Mark, width: u64, breaks: u64) {
     let rest = width - m.width
-    let glue = if is_fixed(ops, m) || breaks != m.breaks || rest > FLAT_MAX {
-        0
-    } else {
-        rest << FILL_SHIFT
-    }
+    let glue = if is_fixed(ops, m) || breaks != m.breaks || rest > FLAT_MAX { 0 } else { rest << FILL_SHIFT }
     soften(mut ops, m.op, SOFT_SPACE | glue)
 }
 
@@ -163,9 +155,7 @@ priv fn Parser.soften_is(mut p: Parser, i: u64, to: u64, width: u64, breaks: u64
     } else {
         soften_operator(mut p.ops, m, width, breaks)
     }
-    if i + 1 < to && p.marks[i + 1].level > IS_LEVEL {
-        return 0
-    }
+    if i + 1 < to && p.marks[i + 1].level > IS_LEVEL { return 0 }
     p.ops[m.slot] = OP_SHIFT | PATTERN_START
     p.ops[m.closed.op] = OP_SHIFT | PATTERN_END
     INDENT
@@ -174,14 +164,7 @@ priv fn Parser.soften_is(mut p: Parser, i: u64, to: u64, width: u64, breaks: u64
 /// Lets the operator at `marks[i]` start a line. Returns the indent that begins there and the one
 /// that the chain's end still has to undo; `open` is what it had to undo so far.
 @overflow(wrap)
-priv fn Parser.soften_mark(
-    mut p: Parser,
-    i: u64,
-    to: u64,
-    open: u64,
-    width: u64,
-    breaks: u64,
-) -> (u64, u64) {
+priv fn Parser.soften_mark(mut p: Parser, i: u64, to: u64, open: u64, width: u64, breaks: u64) -> (u64, u64) {
     let m = p.marks[i]
     if m.level != IS_LEVEL {
         soften_operator(mut p.ops, m, width, breaks)
@@ -235,17 +218,7 @@ pub fn Parser.finish_chain(mut p: Parser, start: ChainStart, keep_open: bool, ri
 /// Lets the operators of `level` in `marks[from..to]` start lines and groups what stands between
 /// them. Returns the indent that is still to undo.
 @overflow(wrap)
-priv fn Parser.finish_level(
-    mut p: Parser,
-    from: u64,
-    to: u64,
-    level: u64,
-    slot: u64,
-    width: u64,
-    breaks: u64,
-    end_width: u64,
-    end_breaks: u64,
-) -> u64 {
+priv fn Parser.finish_level(mut p: Parser, from: u64, to: u64, level: u64, slot: u64, width: u64, breaks: u64, end_width: u64, end_breaks: u64) -> u64 {
     let open: u64 = 0
     let segment = from
     let segment_slot = slot
@@ -253,18 +226,8 @@ priv fn Parser.finish_level(
     let segment_breaks = breaks
     for i in from..to {
         let m = p.marks[i]
-        if m.level != level {
-            continue
-        }
-        let shift = p.finish_operand(
-            segment,
-            i,
-            segment_slot,
-            segment_width,
-            segment_breaks,
-            m.width,
-            m.breaks,
-        )
+        if m.level != level { continue }
+        let shift = p.finish_operand(segment, i, segment_slot, segment_width, segment_breaks, m.width, m.breaks)
         // A break that has to stay before the operator isn't one inside the operand behind it.
         let fixed: u64 = if is_fixed(p.ops, m) { 1 } else { 0 }
         let (indent, undo) = p.soften_mark(i, to, open, end_width, end_breaks)
@@ -278,15 +241,7 @@ priv fn Parser.finish_level(
         segment_width = m.slot_width
         segment_breaks = m.breaks + fixed
     }
-    let shift = p.finish_operand(
-        segment,
-        to,
-        segment_slot,
-        segment_width,
-        segment_breaks,
-        p.width,
-        end_breaks,
-    )
+    let shift = p.finish_operand(segment, to, segment_slot, segment_width, segment_breaks, p.width, end_breaks)
     if shift != 0 {
         p.ops.push(OP_SHIFT | shift)
         p.closed.push(Closed { op: segment_slot, width: p.width })
@@ -302,15 +257,7 @@ priv fn Parser.finish_level(
 pub fn Parser.finish_hug(mut p: Parser, start: ChainStart) {
     let end = p.marks.len() - 1
     let m = p.marks[end]
-    let shift = p.finish_operand(
-        start.marks,
-        end,
-        start.slot,
-        start.group.width,
-        start.group.breaks,
-        m.width,
-        m.breaks,
-    )
+    let shift = p.finish_operand(start.marks, end, start.slot, start.group.width, start.group.breaks, m.width, m.breaks)
     p.marks.truncate(start.marks)
     let fixed = is_fixed(p.ops, m)
     soften_operator(mut p.ops, m, p.width, p.breaks)
@@ -350,26 +297,13 @@ priv fn lowest_level(marks: [Mark], from: u64, to: u64, above: u64) -> u64 {
 
 /// Groups the operators inside one operand of a looser chain; what the step after it must undo.
 @overflow(wrap)
-pub fn Parser.finish_operand(
-    mut p: Parser,
-    from: u64,
-    to: u64,
-    slot: u64,
-    width: u64,
-    breaks: u64,
-    end_width: u64,
-    end_breaks: u64,
-) -> u64 {
-    if from == to {
-        return 0
-    }
+pub fn Parser.finish_operand(mut p: Parser, from: u64, to: u64, slot: u64, width: u64, breaks: u64, end_width: u64, end_breaks: u64) -> u64 {
+    if from == to { return 0 }
     let level = lowest_level(p.marks, from, to, 0)
     let open: u64 = 0
     for i in from..to {
         let m = p.marks[i]
-        if m.level != level {
-            continue
-        }
+        if m.level != level { continue }
         let (indent, undo) = p.soften_mark(i, to, open, end_width, end_breaks)
         if indent != 0 {
             p.ops[m.op - 1] = OP_SHIFT | indent
@@ -377,8 +311,7 @@ pub fn Parser.finish_operand(
         open = undo
     }
     let flat = end_width - width
-    p.ops[slot] = OP_OPEN
-        | (if breaks != end_breaks || flat > FLAT_MAX { GROUP_HARD } else { flat << FLAT_SHIFT })
+    p.ops[slot] = OP_OPEN | (if breaks != end_breaks || flat > FLAT_MAX { GROUP_HARD } else { flat << FLAT_SHIFT })
     open | CLOSE
 }
 
