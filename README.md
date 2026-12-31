@@ -105,13 +105,13 @@ This is one model and one code base. The layout helps where a search has to show
 
 ## Benchmarks
 
-| Task | Another Blood formatter | clot, one core | clot, all cores |
-| --- | ---: | ---: | ---: |
-| Check unformatted code | 16.6 s | 1.9 s (8.8×) | 0.23 s (71×) |
-| Check formatted code | 6.9 s | 2.0 s (3.4×) | 0.23 s (31×) |
-| Format and write | 36.2 s | 3.3 s (11×) | 0.43 s (85×) |
+| Task | One core | All cores |
+| --- | ---: | ---: |
+| Check unformatted code | 1.9 s | 0.23 s |
+| Check formatted code | 2.0 s | 0.23 s |
+| Format and write | 3.3 s | 0.43 s |
 
-Median wall time on the [public Blood repository](https://github.com/anomalyco/blood): 6,248 files, 4.35 million lines, 218 MB, on a Threadripper 1920X with 20 threads. In the second row, each formatter checks its own output. The other formatter uses one core, and in the last row part of its time goes into flushing every file to disk, which clot leaves to the operating system. Run [tools/bench.sh](tools/bench.sh) to compare clot with any formatter on your own codebase.
+Median wall time on the [public Blood repository](https://github.com/anomalyco/blood): 6,248 files, 4.35 million lines, 218 MB, on a Threadripper 1920X with 20 threads. Run [tools/bench.sh](tools/bench.sh) to measure clot on your own codebase.
 
 **Why it's fast:** clot lexes 64 bytes at a time with SIMD, uses a compact state table to accept already-formatted lines whole, and parses in a single pass into a flat list of layout steps with group widths measured upfront so the printer needs no lookahead. The printer copies unchanged runs of source bytes verbatim (and stops at the first diff under `--check`), while a worker pool distributes files across available cores.
 
