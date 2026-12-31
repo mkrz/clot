@@ -194,7 +194,11 @@ pub fn Kind.is_name(k: Kind) -> bool { k is .Word | .View || k >= .Assert }
 
 /// Whether a word of this kind can follow a `.`.
 @inline(always)
-pub fn Kind.is_member(k: Kind) -> bool { k is .Word | .Number || (k >= .Wild && !(k is .Mut | .Move | .Wild)) }
+pub fn Kind.is_member(k: Kind) -> bool { k is .Word | .Number || (k >= .Wild && !(k is .Mut | .Move)) }
+
+/// Whether a `.` before this token starts a value such as `.None` at the start of a line.
+@inline(always)
+pub fn Token.names_variant(t: Token) -> bool { t.flags & UPPER != 0 && !(t.kind is .SelfType) }
 
 /// Whether nothing stands between this token and the one before it.
 @inline(always)

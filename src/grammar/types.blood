@@ -229,16 +229,19 @@ pub fn Parser.splice(mut p: Parser) fails { SyntaxError } {
 
 // Lookahead. These read tokens and write nothing; 0 means "no type here". They take everything that
 // Blood does and a little more, so they can say that something is no type but not that it is one.
+// With `values` the tokens are an expression that may look like types once clot has laid it out.
 
 /// The index after the type at `at`, or 0.
 @overflow(wrap)
-priv fn skip_type(tokens: [Token], pairs: [u32], at: u64, depth: u64) -> u64 {
-    if depth > 32 { return 0 }
+priv fn skip_type(tokens: [Token], pairs: [u32], at: u64, depth: u64, values: bool) -> u64 {
+    if depth > MAX_DEPTH { return 0 }
     let i = at
     while tokens[i].kind is .View && view_opens(tokens, i) {
         i += 1
     }
     match tokens[i].kind {
+        // A closure's body follows on the same line.
+        .OrOr | .Pipe if values => return 0
         .LParen => {
             let end = pairs[i].to_u64()
             let inner = i + 1
@@ -246,7 +249,7 @@ priv fn skip_type(tokens: [Token], pairs: [u32], at: u64, depth: u64) -> u64 {
                 if tokens[inner].kind is .Mut | .Move {
                     inner += 1
                 }
-                inner = skip_type(tokens, pairs, inner, depth + 1)
+                inner = skip_type(tokens, pairs, inner, depth + 1, values)
                 if inner == 0 || inner > end { return 0 }
                 if tokens[inner].kind is .Comma {
                     inner += 1
@@ -267,7 +270,7 @@ priv fn skip_type(tokens: [Token], pairs: [u32], at: u64, depth: u64) -> u64 {
                 if tokens[i].kind is .Mut | .Move {
                     i += 1
                 }
-                i = skip_type(tokens, pairs, i, depth + 1)
+                i = skip_type(tokens, pairs, i, depth + 1, false)
                 if i == 0 { return 0 }
                 if tokens[i].kind is .Comma {
                     i += 1
@@ -279,10 +282,13 @@ priv fn skip_type(tokens: [Token], pairs: [u32], at: u64, depth: u64) -> u64 {
         }
         .LBracket => {
             let end = pairs[i].to_u64()
-            i = skip_type(tokens, pairs, i + 1, depth + 1)
+            i = skip_type(tokens, pairs, i + 1, depth + 1, values)
             if i == 0 { return 0 }
             if tokens[i].kind is .Semi {
                 i += 2
+            } else if values && tokens[i].kind is .Comma {
+                // A list, which would be a type without this comma.
+                i += 1
             }
             if i != end { return 0 }
             i = end + 1
@@ -294,6 +300,11 @@ priv fn skip_type(tokens: [Token], pairs: [u32], at: u64, depth: u64) -> u64 {
                 i += 1
             }
             if !tokens[i].kind.is_name() && !(tokens[i].kind is .SelfType) { return 0 }
+            if values && tokens[i].kind is .Assert {
+                // It takes its operand even from the next line, and clot moves that up.
+                let next = tokens[i + 1].kind
+                if next.is_name() || next is .LParen | .LBracket | .SelfType | .Dollar { return 0 }
+            }
             i += 1
             while tokens[i].kind is .Dot {
                 if !tokens[i + 1].kind.is_member() { return 0 }
@@ -306,9 +317,11 @@ priv fn skip_type(tokens: [Token], pairs: [u32], at: u64, depth: u64) -> u64 {
         }
     }
     if tokens[i].kind is .Arrow {
-        i = skip_type(tokens, pairs, i + 1, depth + 1)
+        i = skip_type(tokens, pairs, i + 1, depth + 1, false)
         if i == 0 { return 0 }
     }
+    // Among values, `from` and `fails` are names of their own.
+    if values { return i }
     if tokens[i].kind is .From && tokens[i + 1].kind is .LBrace {
         i = pairs[i + 1].to_u64() + 1
     }
@@ -333,7 +346,7 @@ priv fn skip_type_args(tokens: [Token], pairs: [u32], at: u64, depth: u64) -> u6
         {
             i += 1
         } else {
-            i = skip_type(tokens, pairs, i, depth)
+            i = skip_type(tokens, pairs, i, depth, false)
             if i == 0 { return 0 }
         }
         let k = tokens[i].kind

@@ -148,7 +148,9 @@ pub fn Parser.item_end(mut p: Parser, close: Kind, lone_comma: bool) fails { Syn
     if p.kind() == close || (at_comma && p.kind_at(1) == close) {
         // `[return]` would take the bracket for its value.
         let bare = close is .RBracket && p.tokens[p.pos - 1].kind is .Return | .Break
-        p.comma(if lone_comma || bare { ALWAYS } else { COMMA_BROKEN })
+        // Between `a < b` and `c > (d)`, `[x,]` is a list but `[x]` a type.
+        let list = close is .RBracket && at_comma && p.pos < p.less_end
+        p.comma(if lone_comma || bare || list { ALWAYS } else { COMMA_BROKEN })
         return
     }
     if !at_comma && !p.on_new_line() { fail p.expected("`,`") }
@@ -176,7 +178,13 @@ pub fn Parser.field_end(mut p: Parser, stays: bool) fails { SyntaxError } {
         return
     }
     if !at_comma && !p.on_new_line() { fail p.expected("`,` or a new line") }
-    if stays || p.goes_on(next) {
+    p.field_gap(stays || p.goes_on(next))
+}
+
+/// Between two items in `{...}`, with a comma in a broken list too if it `stays`.
+@inline(always)
+pub fn Parser.field_gap(mut p: Parser, stays: bool) {
+    if stays {
         p.comma(ALWAYS)
     } else {
         // A broken list writes no comma here, so the item before it ends the line.
@@ -222,7 +230,7 @@ pub fn Parser.goes_on(p: Parser, at: u64) -> bool {
     if next is .LParen { return last is .Continue | .Scope | .WithTimeout }
     if next is .Dot {
         let after = p.tokens[at + 1]
-        return !(after.kind is .LBrace || after.flags & UPPER != 0)
+        return !(after.kind is .LBrace || after.names_variant())
     }
     if next is .From | .Catch { return p.tokens[at + 1].kind is .LBrace }
     (next >= .Question && next <= .Coalesce && !(next is .Range | .Bang | .Tilde | .Ellipsis))
@@ -409,7 +417,7 @@ pub fn Parser.splice_shape(p: Parser, dollar: u64, updates: bool) -> BraceShape 
     if !updates || next.kind is .Semi { return .Other }
     if next.kind is .Comma || !starts_line(next) { return .Fields }
     let goes_on = match next.kind {
-        .Dot => !(p.tokens[at + 1].kind is .LBrace || p.tokens[at + 1].flags & UPPER != 0)
+        .Dot => !(p.tokens[at + 1].kind is .LBrace || p.tokens[at + 1].names_variant())
         .Minus => !p.tokens[at + 1].touches()
         .Pipe => !p.closure_starts_line(at)
         .Is => p.tests_pattern(at)

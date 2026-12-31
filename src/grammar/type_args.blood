@@ -474,12 +474,11 @@ pub fn Parser.type_args_follow(mut p: Parser) -> bool {
     end != 0 && (follows_type_args(p.tokens[end].kind) || starts_line(p.tokens[end]))
 }
 
-/// Whether the `<` at the cursor, which starts a line, would open type arguments if it didn't.
-/// What comes after the `>` stands on the same line then, unless there is a comment in between.
+/// Whether the `<` at the cursor, which starts a line, could open type arguments if it didn't. This
+/// has to say the same about clot's own result, so it takes a comma for a line break.
 @overflow(wrap)
-pub fn Parser.joins_as_type_args(mut p: Parser) -> bool {
-    let end = p.types.arguments_end(p.tokens, p.pos, p.quotes > 0)
-    end != 0 && (follows_type_args(p.tokens[end].kind) || p.tokens[end].flags & HAS_COMMENT != 0)
+pub fn Parser.joins_as_type_args(p: Parser) -> bool {
+    may_take_type_args(p.tokens, p.pos, p.quotes > 0) && joined_types(p.tokens, p.pairs, p.pos + 1) != 0
 }
 
 /// The type arguments of a value.

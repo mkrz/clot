@@ -169,7 +169,7 @@ pub fn Parser.closure_starts_line(p: Parser, at: u64) -> bool {
         i += 1
         if p.tokens[i].kind is .Colon {
             certain = true
-            i = skip_type(p.tokens, p.pairs, i + 1, 0)
+            i = skip_type(p.tokens, p.pairs, i + 1, 0, false)
             if i == 0 { return false }
         }
         if p.tokens[i].kind is .Comma {
@@ -330,7 +330,7 @@ pub fn Parser.attached(mut p: Parser, literals: bool) -> Shape fails { SyntaxErr
             }
             .Colon => {
                 if p.quotes == 0 || !(p.kind_at(1) is .Colon) { break }
-                p.take()
+                p.take_attached()
                 p.take()
                 p.type_args()?
                 p.splice_call()?
@@ -390,7 +390,7 @@ priv fn Parser.splice_call(mut p: Parser) fails { SyntaxError } {
 @inline(always)
 pub fn Parser.starts_dot_literal(p: Parser) -> bool {
     let next = p.tokens[p.pos + 1]
-    p.on_new_line() && (next.kind is .LBrace || next.flags & UPPER != 0)
+    p.on_new_line() && (next.kind is .LBrace || next.names_variant())
 }
 
 /// Whether the `{` at the cursor holds the fields of a literal that a condition tests, as in
@@ -836,16 +836,37 @@ pub fn Parser.index(mut p: Parser) fails { SyntaxError } {
         p.take()
         return
     }
+    let first = p.pos
     if !(p.kind() is .Range | .RangeEq) {
         let _ = p.long_expr(.Bound)?
     }
     if p.kind() is .Range | .RangeEq {
-        p.take_attached()
+        p.take_range(first)
         if !(p.kind() is .RBracket) {
             let _ = p.long_expr(.Bound)?
         }
     }
     p.expect(.RBracket, "`]`")?
+}
+
+/// The `..` behind the bound that starts at `first`. On one line, a `return x` or a closure in it would
+/// take the range for its own.
+@overflow(wrap)
+priv fn Parser.take_range(mut p: Parser, first: u64) {
+    if p.on_new_line() {
+        let i = first
+        while i < p.pos {
+            match p.tokens[i].kind {
+                .Return | .Break | .Fail | .Assert | .Pipe | .OrOr => {
+                    p.line_starts = p.pos
+                    break
+                }
+                .LParen | .LBracket | .LBrace => { i = p.pairs[i].to_u64() + 1 }
+                _ => { i += 1 }
+            }
+        }
+    }
+    p.take_attached()
 }
 
 /// `()`, `(a)` or `(a, b)`.
@@ -960,7 +981,7 @@ pub fn Parser.list(mut p: Parser) fails { SyntaxError } {
 @inline(always)
 @overflow(wrap)
 priv fn Parser.path_goes_on(p: Parser, at: u64) -> bool {
-    p.tokens[at].kind is .Dot && !(starts_line(p.tokens[at]) && p.tokens[at + 1].flags & UPPER != 0)
+    p.tokens[at].kind is .Dot && !(starts_line(p.tokens[at]) && p.tokens[at + 1].names_variant())
 }
 
 /// How a list fills its lines.
@@ -1041,14 +1062,18 @@ priv fn Parser.filling(p: Parser, end: u64) -> Filling {
 
 /// `for x in xs if y` after a list's item.
 pub fn Parser.comprehension(mut p: Parser) fails { SyntaxError } {
-    p.gap = SOFT_SPACE
+    p.gap = p.clause_gap()
     p.for_source(true)?
     if p.kind() is .If {
-        p.gap = SOFT_SPACE
+        p.gap = p.clause_gap()
         p.take_then_space()
         let _ = p.expr()?
     }
 }
+
+/// The gap before a comprehension's `for` or `if`, which a `fail` or `try` that is a name would take for
+/// its operand.
+priv fn Parser.clause_gap(p: Parser) -> u64 { if p.on_new_line() && p.after_head_name() { HARD } else { SOFT_SPACE } }
 
 /// `for pattern in source`, shared by loops and lists.
 pub fn Parser.for_source(mut p: Parser, literals: bool) fails { SyntaxError } {
@@ -1064,9 +1089,10 @@ pub fn Parser.for_source(mut p: Parser, literals: bool) fails { SyntaxError } {
     if p.kind() is .Move | .Mut {
         p.take_then_space()
     }
+    let first = p.pos
     let _ = p.long_expr(if literals { .Bound } else { .HeaderBound })?
     if p.kind() is .Range | .RangeEq {
-        p.take_attached()
+        p.take_range(first)
         let _ = p.long_expr(if literals { .Bound } else { .HeaderBound })?
     }
 }

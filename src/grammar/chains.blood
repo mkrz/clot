@@ -43,9 +43,9 @@ pub fn Parser.after_head_name(p: Parser) -> bool {
 /// `a < b > (c)` would be a call with type arguments, an operator after a bare `return` its value
 /// and `try - x` an operand. The `<T>` of a name that isn't called needs the line's end behind it.
 @overflow(wrap)
-pub fn Parser.operator_stays(mut p: Parser) -> bool {
+pub fn Parser.operator_stays(p: Parser) -> bool {
     p.tokens[p.pos - 1].kind is .Return | .Break
-        || p.kind() is .Minus | .Pipe && p.on_new_line() && p.after_head_name()
+        || p.kind() is .Minus | .Pipe | .Colon && p.on_new_line() && p.after_head_name()
         || p.kind() is .Lt && p.on_new_line() && p.joins_as_type_args()
         || p.on_new_line() && p.tokens[p.pos - 1].kind is .Gt | .Defer | .Errdefer
 }
@@ -66,12 +66,11 @@ pub fn Parser.take_operator(mut p: Parser) {
     }
 }
 
-/// Takes a `?` or `..` right behind the value before it, or below type arguments that need the
-/// line's end.
+/// Takes a `?`, `..` or `::` right behind the value before it, or below one that needs the line's end.
 @inline(always)
 @overflow(wrap)
 pub fn Parser.take_attached(mut p: Parser) {
-    if p.tokens[p.pos - 1].kind is .Gt {
+    if p.operator_stays() {
         p.take_operator()
     } else {
         p.take()

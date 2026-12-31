@@ -379,7 +379,7 @@ pub fn Parser.arms(mut p: Parser, catching: bool) fails { SyntaxError } {
         }
         if p.kind() is .Dot && !p.on_new_line() {
             // `a is .Some .None => ..`: a variant may start the next arm on the same line.
-            p.gap = SOFT_ITEM
+            p.field_gap(p.goes_on(p.pos))
         } else {
             p.field_end(false)?
         }
@@ -454,7 +454,7 @@ pub fn Parser.closure_follows(p: Parser) -> bool {
         if !(p.tokens[i].kind.is_name() || p.tokens[i].kind is .Wild) { return false }
         i += 1
         if p.tokens[i].kind is .Colon {
-            i = skip_type(p.tokens, p.pairs, i + 1, 0)
+            i = skip_type(p.tokens, p.pairs, i + 1, 0, false)
             if i == 0 { return false }
         }
         if p.tokens[i].kind is .FatArrow { return true }
