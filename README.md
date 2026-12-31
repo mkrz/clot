@@ -22,7 +22,7 @@ $ clot --check
 all files clotted.
 ```
 
-The first `--check` exits with `1`; the second exits with `0`. Interactive terminals get color, drops and timings; pipes, `CI` and `NO_COLOR` get the plain output shown above.
+The first `--check` exits with `1`; the second exits with `0`. Interactive terminals get color, drops and timings; pipes get the plain output shown above, and so does a terminal if `CI` or `NO_COLOR` is set and not empty (`CI=0` and `CI=false` count as not set).
 
 ## Install
 
@@ -80,9 +80,9 @@ clot makes formatting choices so you don't have to argue about them:
 
 - Targets 120 columns and indents with four spaces by default. Names, strings, comments and types never break, so a very long one can run over.
 - Keeps a function's whole signature on one line up to 200 columns, so one search for `fn name` shows parameters, result, `needs` and `fails`. Longer ones move `needs` and `fails` to their own lines first, then split the parameters.
-- Puts a lone `return`, `fail`, `break` or `continue` on the line of its `if`, and a function, closure, arm or block with one short expression on one line. Other `if`s, loops, `match` and `quote` stay on one line if they fit and you wrote them that way.
+- Puts a lone `return`, `fail`, `break` or `continue` on the line of its `if` if there is no `else`, and a function, closure, arm or block with one short expression on one line. Other `if`s, loops, `match` and `quote` stay on one line if they fit and you wrote them that way.
 - Gives each statement its own line and drops redundant trailing semicolons.
-- Adds trailing commas when `(...)` or `[...]` break across lines; multiline `{...}` gets none.
+- Adds trailing commas when `(...)` or `[...]` break across lines; multiline `{...}` gets none, except the list of a layer (`layer Host = { A, B }`), where Blood needs the commas.
 - Fills lists of numbers and other short values. If the source lays them out as a grid, the grid stays.
 - Keeps a struct, an enum or a struct literal multiline when you put a newline after `{`. Without one, it stays on one line if it fits.
 - Preserves blank lines between statements and declarations, collapsing runs to at most one.
@@ -97,7 +97,7 @@ Agents search, read and edit code line by line, so the default style was tested 
 | Read 120 long signatures | the authors' own layout | −32% | −11% | −8% | −20% |
 | 30 everyday tasks: look up, trace, edit | the authors' own layout | no measurable difference | | | |
 
-- **Long signatures** have at least two parameters and a `needs` or `fails` clause. This is a stress test, not everyday work: each run had to start with one search for `fn name` without context lines, so a signature that spans lines costs another read. The first row is 72 runs; every 95% interval excludes zero, and answers were as accurate (98.3% against 98.1%).
+- **Long signatures** have at least two parameters and a `needs` or `fails` clause. This is a stress test, not everyday work: each run had to start with one search for `fn name` without context lines, so a signature that spans lines costs another read. The first row is 72 runs; every 95% interval excludes zero, and answers were as accurate (98.3% against 98.1%; an answer names every parameter and type, and a missing `mut` or `move` doesn't count as wrong).
 - **Everyday tasks** left the steps to the agent. They are 120 runs with a slightly earlier version of the style, whose signatures stayed on one line only up to 160 columns.
 - **Safety:** none of the 6,051 files that Blood's parser reads changes its meaning, and formatting twice changes nothing. Where a new layout could make Blood read the code differently, clot reads its own result back, and refuses the file rather than change what it means.
 
