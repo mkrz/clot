@@ -27,6 +27,9 @@ test "wrong options say what is wrong" {
     assert usage(["--chek"]).contains("unknown option --chek")
     assert usage(["--threads", "0"]).contains("from 1 to 512")
     assert usage(["--config"]).contains("needs a value")
+    assert usage(["--init", "--check"]).contains("--init takes no paths")
+    assert usage(["--init", "src"]).contains("--init takes no paths")
+    assert usage(["--stdin", "a.blood"]) == "--stdin takes no paths"
 }
 
 priv fn config_problem(text: str) -> str {

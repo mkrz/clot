@@ -78,9 +78,9 @@ pub fn triage(patient: str, systolic: u64, diastolic: u64) -> Reading needs { Mo
 
 clot makes formatting choices so you don't have to argue about them:
 
-- Targets 120 columns and indents with four spaces by default.
+- Targets 120 columns and indents with four spaces by default. Names, strings, comments and types never break, so a very long one can run over.
 - Keeps a function's whole signature on one line up to 200 columns, so one search for `fn name` shows parameters, result, `needs` and `fails`. Longer ones move `needs` and `fails` to their own lines first, then split the parameters.
-- Puts a lone `return`, `fail`, `break` or `continue` on the line of its `if`. Other short bodies stay on one line if you wrote them that way.
+- Puts a lone `return`, `fail`, `break` or `continue` on the line of its `if`, and a function, closure, arm or block with one short expression on one line. Other `if`s, loops, `match` and `quote` stay on one line if they fit and you wrote them that way.
 - Gives each statement its own line and drops redundant trailing semicolons.
 - Adds trailing commas when `(...)` or `[...]` break across lines; multiline `{...}` gets none.
 - Fills lists of numbers and other short values. If the source lays them out as a grid, the grid stays.
@@ -179,7 +179,7 @@ Any omitted setting keeps its default:
 | Setting | Default | Accepted values |
 | --- | --- | --- |
 | `line_width` | `120` | `20`–`400` columns |
-| `signature_width` | `200` | `20`–`400` columns; never less than `line_width` |
+| `signature_width` | `200` | `20`–`400` columns; a value below `line_width` counts as `line_width` |
 | `indent_width` | `4` | `1`–`8` |
 | `use_tabs` | `false` | `true` or `false` |
 | `line_ending` | `.Lf` | `.Lf` or `.Crlf` |

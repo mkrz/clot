@@ -11,6 +11,7 @@ case $dir in
     /*) ;;
     *) dir=$PWD/$dir ;;
 esac
+dir=${dir%/}
 
 die() {
     echo "clot: $1" >&2
@@ -40,7 +41,7 @@ curl -fsSL "$base/$archive" -o "$work/$archive" || die "can't download $base/$ar
 curl -fsSL "$base/SHA256SUMS.txt" -o "$work/SHA256SUMS.txt" || die "can't download the checksums"
 
 cd "$work"
-grep " $archive\$" SHA256SUMS.txt >expected.txt || die "there is no checksum for $archive"
+awk -v name="$archive" '$2 == name { print; found = 1 } END { exit !found }' SHA256SUMS.txt >expected.txt || die "there is no checksum for $archive"
 if command -v sha256sum >/dev/null; then
     sha256sum -c expected.txt >/dev/null || die "the checksum of $archive is wrong"
 else

@@ -51,6 +51,8 @@ pub struct UsageError {
 pub fn Options.parse(args: [str]) -> Options fails { UsageError } {
     let options = Options {}
     let check = false
+    let stdin = false
+    let init = false
     let i: u64 = 0
     while i < args.len() {
         let arg = args[i]
@@ -65,8 +67,8 @@ pub fn Options.parse(args: [str]) -> Options fails { UsageError } {
                 return options
             }
             "--check" => check = true
-            "--stdin" | "-" => options.action = .Stdin
-            "--init" => options.action = .Init
+            "--stdin" | "-" => stdin = true
+            "--init" => init = true
             "--config" | "--threads" => {
                 if i == args.len() { fail UsageError { reason: "$arg needs a value" } }
                 options.set(arg, args[i])?
@@ -92,12 +94,19 @@ pub fn Options.parse(args: [str]) -> Options fails { UsageError } {
             }
         }
     }
-    if check {
-        if options.action is .Stdin {
-            options.check_stdin = true
-        } else if options.action is .Format {
-            options.action = .Check
-        }
+    if init && (check || stdin || !options.paths.is_empty()) {
+        fail UsageError { reason: "--init takes no paths and goes with neither --check nor --stdin" }
+    }
+    if stdin && !options.paths.is_empty() { fail UsageError { reason: "--stdin takes no paths" } }
+    options.check_stdin = check && stdin
+    options.action = if init {
+        .Init
+    } else if stdin {
+        .Stdin
+    } else if check {
+        .Check
+    } else {
+        .Format
     }
     options
 }
