@@ -53,8 +53,10 @@ pub fn Formatter.run(mut f: Formatter, src: [u8], n: u64, style: Style, check_on
 priv fn Formatter.settle(mut f: Formatter, src: [u8], n: u64, style: Style) -> bool fails { SyntaxError } {
     let current = std.bytes.Bytes.new()
     current.push_bytes(src[..n])
-    for _ in 0..MAX_ROUNDS {
-        if !f.lay_out_safely(current, style)? { break }
+    let rounds: u64 = 0
+    while f.lay_out_safely(current, style)? {
+        rounds += 1
+        if rounds == MAX_ROUNDS { fail SyntaxError { at: 0, reason: "clot can't find a layout that stays the same" } }
         current.clear()
         current.push_bytes(f.printer.out.view_of())
     }

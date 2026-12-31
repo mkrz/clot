@@ -230,6 +230,11 @@ pub fn Parser.attached(mut p: Parser, literals: bool) -> Shape fails { SyntaxErr
     // Type arguments follow a name with or without its pin; a field looks for its own.
     let name_end = if head.is_name() { p.pos + 1 } else { 0 }
     let shape = p.primary(literals)?
+    // A value that ends in another one or in a type would take a `.name` behind it for that.
+    let ends_open = (shape is .Open | .Closure) && (
+        head is .Try | .Assert | .Fail | .Return | .Break | .Pipe | .OrOr | .Question
+            || head is .Dollar && p.quotes == 0
+    )
     // Only a name can be a string's tag or a path that keeps its first call.
     let path = named && shape is .Atom
     let plain_head = path
@@ -264,10 +269,14 @@ pub fn Parser.attached(mut p: Parser, literals: bool) -> Shape fails { SyntaxErr
                     let _ = p.slot()
                     mark.op = p.ops.len()
                 }
-                // In `try a is b .c()` the dot isn't part of the pattern.
-                let ends_open = p.quotes == 0 || head is .Try | .Assert | .Fail | .Return | .Break | .Pipe | .OrOr
-                if shape is .Open | .Closure && ends_open && !p.tokens[p.pos].touches() {
-                    p.gap = SPACE
+                if ends_open {
+                    // In `try a is b .c()` the dot isn't part of the pattern.
+                    p.risky = true
+                    p.decisions.push(p.pos * 2 + 1)
+                    if !p.tokens[p.pos].touches() {
+                        p.gap = SPACE
+                    }
+                    ends_open = false
                 }
                 p.take()
                 if p.kind() is .Dollar && p.quotes > 0 {
@@ -286,7 +295,7 @@ pub fn Parser.attached(mut p: Parser, literals: bool) -> Shape fails { SyntaxErr
                     base = .Path
                 }
                 if p.kind() is .LParen && !p.on_new_line() {
-                    p.call(literals)?
+                    ends_open = p.call(literals)?
                     calls = true
                 } else if literals && p.kind() is .LBrace && !p.on_new_line() && p.closure_follows() {
                     p.gap = SPACE
@@ -345,7 +354,7 @@ pub fn Parser.attached(mut p: Parser, literals: bool) -> Shape fails { SyntaxErr
             }
             .LParen => {
                 if p.on_new_line() { break }
-                p.call(literals)?
+                ends_open = p.call(literals)?
                 path = false
                 base = .Other
                 shape = .Call
@@ -716,10 +725,11 @@ priv fn Parser.holds_arms(p: Parser, open: u64) -> bool {
 
 // Brackets.
 
-/// The arguments of a call and a closure or block right after it.
-pub fn Parser.call(mut p: Parser, literals: bool) fails { SyntaxError } {
+/// The arguments of a call and a closure or block right after it. Returns whether that ends in the body
+/// of a `|x: T| body`.
+pub fn Parser.call(mut p: Parser, literals: bool) -> bool fails { SyntaxError } {
     p.call_args()?
-    if p.on_new_line() { return }
+    if p.on_new_line() { return false }
     if p.kind() is .LBrace && literals {
         let width = p.width
         p.gap = SPACE
@@ -732,7 +742,9 @@ pub fn Parser.call(mut p: Parser, literals: bool) fails { SyntaxError } {
     } else if p.kind() is .Pipe && (literals || p.prefers_fields && p.in_condition(0)) && p.typed_pipe_follows() {
         p.gap = SPACE
         let _ = p.pipe_closure(literals)?
+        return true
     }
+    false
 }
 
 /// `|x: T| ..` right after a call is a closure for it; an untyped `|` is the operator.

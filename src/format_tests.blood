@@ -1173,6 +1173,25 @@ test "a comment before a comma that goes away settles in one run" {
     }
 }
 
+test "a call on a new line stays apart from a value that would take it" {
+    assert_becomes(
+        "fn f() {\n    xs.filter() |x: T| x is .None\n        .len()\n}",
+        "fn f() { xs.filter() |x: T| x is .None .len() }\n",
+    )?
+    assert_becomes(
+        "fn f() {\n    assert x is .None\n        .a().b().c()\n}",
+        "fn f() { assert x is .None .a().b().c() }\n",
+    )?
+    assert_becomes("fn f() {\n    try\n        .a()\n}", "fn f() { try.a() }\n")?
+}
+
+test "a chain of calls is as wide on one line as on many" {
+    let source = "pub fn ok() -> bool {\n    \" foo \"\n        .trim()\n        .replace(\"f\", \"b\")\n        .contains(\"boo\")\n}\n"
+    for width in 60..90 {
+        let _ = formatted(source, Style { line_width: width })?
+    }
+}
+
 test "type arguments that end their line keep that line's end" {
     assert_stays("fn f() {\n    match x {\n        .A\n            if a<b>\n            => c\n        _ => d\n    }\n}\n")?
 }

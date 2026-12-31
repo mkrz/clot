@@ -330,7 +330,11 @@ pub fn Parser.finish_calls(mut p: Parser, g: Group, from: u64, plain_head: bool)
             // Behind a closing bracket the rest of the chain may stay on the line, like an operator.
             let rest = p.width - dot.width
             let glue = if p.breaks == dot.breaks && rest <= FLAT_MAX { rest } else { 0 }
-            soften(mut p.ops, dot.op, SOFT | glue << FILL_SHIFT)
+            // Some dots need the space before them, or their line.
+            let gap = p.ops[dot.op] & GAP_MASK
+            if gap != HARD {
+                soften(mut p.ops, dot.op, (if gap == SPACE { SOFT_SPACE } else { SOFT }) | glue << FILL_SHIFT)
+            }
             if dot.closed.op != 0 {
                 // The arguments of the call before it end their line at this dot.
                 set_tail(mut p.ops, dot.closed, dot.width, 0)
