@@ -7,6 +7,9 @@ pub struct Formatter {
     priv parser: Parser = Parser {}
     priv printer: Printer = Printer {}
     priv scans: bool = true
+    /// What `settle` works on: the text of the last round and what it has to mean.
+    priv text: std.bytes.Bytes = std.bytes.Bytes.new()
+    priv wanted: Vec<u64> = []
 }
 
 pub fn Formatter.new() -> Formatter { Formatter {} }
@@ -39,7 +42,81 @@ pub fn Formatter.run(mut f: Formatter, src: [u8], n: u64, style: Style, check_on
         f.printer.start(n, f.found.start, check_only)
         f.printer.print(src, n, f.found, f.parser.ops, style)
     }
+    if f.printer.changed && f.parser.risky { return f.settle(src, n, style)? }
     f.printer.changed
+}
+
+/// Lays out a file again that holds something risky, such as `a < b` and a later `c > (d)`, which could
+/// become `a<b, c>(d)`. Every round checks that its result still means the same, and the last one that
+/// another would change nothing. Returns whether the result differs from the source.
+@inline(never)
+priv fn Formatter.settle(mut f: Formatter, src: [u8], n: u64, style: Style) -> bool fails { SyntaxError } {
+    let current = std.bytes.Bytes.new()
+    current.push_bytes(src[..n])
+    for _ in 0..MAX_ROUNDS {
+        if !f.lay_out_safely(current, style)? { break }
+        current.clear()
+        current.push_bytes(f.printer.out.view_of())
+    }
+    f.printer.out.clear()
+    f.printer.out.push_bytes(current.view_of())
+    f.printer.changed = !std.bytes.eq(current, src[..n])
+    f.printer.changed
+}
+
+priv const MAX_ROUNDS: u64 = 6
+priv const MAX_GUARDS: u64 = 16
+
+/// Lays out `source` and reads the result back. A `<` that turned from a comparison into type arguments
+/// gets a line of its own, where Blood never reads it so. Returns whether the result differs.
+@overflow(wrap)
+priv fn Formatter.lay_out_safely(mut f: Formatter, source: std.bytes.Bytes, style: Style) -> bool fails { SyntaxError } {
+    let guards: Vec<u64> = []
+    let all = false
+    loop {
+        std.mem.swap(mut f.parser.guards, mut guards)
+        f.parser.guards_all = all
+        let read = try f.read(source, style)
+        std.mem.swap(mut f.parser.guards, mut guards)
+        f.parser.guards_all = false
+        read?
+        f.printer.start(source.len(), f.found.start, false)
+        f.printer.print(f.text.view_of(), source.len(), f.found, f.parser.ops, style)
+        if !f.printer.changed { return false }
+        std.mem.swap(mut f.parser.decisions, mut f.wanted)
+        let places = f.found.tokens.clone()
+        let result = f.printer.out.clone()
+        let same = try {
+            f.read(result, style)?
+            true
+        } catch { SyntaxError { .. } => false }
+        let have = f.parser.decisions.view_of()
+        let k: u64 = 0
+        while k < have.len() && k < f.wanted.len() && have[k] & 1 == f.wanted[k] & 1 {
+            k += 1
+        }
+        if same && k == have.len() && k == f.wanted.len() {
+            f.printer.out.clear()
+            f.printer.out.push_bytes(result.view_of())
+            return true
+        }
+        let at = if k < f.wanted.len() { f.wanted[k] } else { 0 }
+        let less = places[at / 2]
+        if at & 1 == 1 || !(less.kind is .Lt) || all {
+            fail SyntaxError { at: less.lo, reason: "clot can't lay this out without a change to what it means" }
+        }
+        guards.push(at / 2)
+        all = guards.len() > MAX_GUARDS
+    }
+}
+
+/// Reads all of `source` with the parser alone.
+priv fn Formatter.read(mut f: Formatter, source: std.bytes.Bytes, style: Style) fails { SyntaxError } {
+    f.text.clear()
+    f.text.push_bytes(source.view_of())
+    f.text.resize(source.len() + PADDING, 0)
+    lex(f.text.view_of(), source.len(), mut f.found)?
+    f.parse(style, false)?
 }
 
 /// Turns off the line scanner, so tests can compare both ways to read a file.

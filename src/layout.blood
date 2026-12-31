@@ -232,6 +232,18 @@ pub struct Parser {
     names_end: u64 = 0
     /// Width at the end of the last pattern's first alternative, 0 if it has only one.
     alternative: u64 = 0
+    /// Whether something in this file could read differently once it is laid out. `Formatter.settle` then
+    /// reads the result again.
+    risky: bool = false
+    /// The end of the last run of tokens that may be types, and whether a `>` ends it.
+    run_end: u64 = 0
+    run_closes: bool = false
+    /// What Blood's lookahead decided so far: twice the token's index, plus one for type arguments or
+    /// a pattern's fields.
+    decisions: Vec<u64> = []
+    /// Each `<` that has to start a line because it would open type arguments otherwise.
+    guards: Vec<u64> = []
+    guards_all: bool = false
     /// Whether the parser stands directly in an `if` condition, by expression depth.
     condition: u64 = 0
     /// Whether that condition starts with braces that it tests, which makes more braces fields.
@@ -270,6 +282,10 @@ pub fn Parser.start(mut p: Parser) {
     p.patterns = 0
     p.line_starts = 0
     p.less_end = 0
+    p.risky = false
+    p.run_end = 0
+    p.run_closes = false
+    p.decisions.clear()
     p.bare_fields = 0
     p.body_below = 0
     p.names_end = 0
@@ -369,6 +385,9 @@ pub fn Parser.count_gap(mut p: Parser) {
         p.settle(0)
         if gap >= HARD || t.flags & HAS_COMMENT != 0 {
             p.breaks += 1
+            if gap <= SPACE {
+                p.risky = true
+            }
         }
     }
     p.width += space
@@ -441,6 +460,7 @@ pub fn Parser.take_then_space(mut p: Parser) {
 pub fn Parser.drop_token(mut p: Parser) {
     if p.tokens[p.pos].flags & HAS_COMMENT != 0 {
         p.breaks += 1
+        p.risky = true
         p.settle(0)
     }
     p.ops.push(OP_DROP)
@@ -542,6 +562,7 @@ pub fn Parser.comma(mut p: Parser, style: u64) {
     if p.kind() is .Comma {
         if p.tokens[p.pos].flags & HAS_COMMENT != 0 {
             p.breaks += 1
+            p.risky = true
             p.settle(0)
         }
         step |= COMMA_WRITTEN

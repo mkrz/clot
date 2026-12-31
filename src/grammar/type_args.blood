@@ -481,8 +481,49 @@ pub fn Parser.joins_as_type_args(p: Parser) -> bool {
     may_take_type_args(p.tokens, p.pos, p.quotes > 0) && joined_types(p.tokens, p.pairs, p.pos + 1) != 0
 }
 
+/// Whether the `<` at the cursor has to start a line, as `Formatter.settle` found out.
+@inline(always)
+pub fn Parser.is_guarded(p: Parser) -> bool { p.guards_all || p.guards.len() > 0 && p.guards.contains(p.pos) }
+
+/// Notes whether the `<` at `at` and a later `>` could enclose types: nothing between them rules that
+/// out, nor does the token behind them. Then line breaks and separators decide what Blood reads.
+@overflow(wrap)
+pub fn Parser.note_risk(mut p: Parser, at: u64) {
+    if at >= p.run_end {
+        let i = at + 1
+        let inner: u64 = 0
+        p.run_closes = false
+        loop {
+            let k = p.tokens[i].kind
+            if k is .Gt {
+                p.run_closes = closing(p.tokens, i) != 0
+                if p.run_closes || inner == 0 { break }
+                inner -= 1
+                i += 1
+            } else if k is .Lt {
+                inner += 1
+                i += 1
+            } else if k is .Dot && p.tokens[i + 1].kind.is_member() {
+                i += 2
+            } else if k is .From && p.tokens[i + 1].kind is .LBrace {
+                i = p.pairs[i + 1].to_u64() + 1
+            } else if k.is_name()
+                || k is .Comma | .Semi | .LParen | .RParen | .LBracket | .RBracket | .Pipe | .OrOr | .Arrow
+                || k is .Number | .Dollar | .SelfType | .Fn | .Mut | .Move
+            {
+                i += 1
+            } else {
+                break
+            }
+        }
+        p.run_end = i
+    }
+    p.risky = p.risky || p.run_closes
+}
+
 /// The type arguments of a value.
 pub fn Parser.value_type_args(mut p: Parser) fails { SyntaxError } {
+    p.decisions.push(p.pos * 2 + 1)
     p.type_args()?
     if !follows_type_args(p.kind()) {
         p.line_starts = p.pos

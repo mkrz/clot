@@ -46,7 +46,7 @@ pub fn Parser.after_head_name(p: Parser) -> bool {
 pub fn Parser.operator_stays(p: Parser) -> bool {
     p.tokens[p.pos - 1].kind is .Return | .Break
         || p.kind() is .Minus | .Pipe | .Colon && p.on_new_line() && p.after_head_name()
-        || p.kind() is .Lt && p.on_new_line() && p.joins_as_type_args()
+        || p.kind() is .Lt && (p.on_new_line() && p.joins_as_type_args() || p.is_guarded())
         || p.on_new_line() && p.tokens[p.pos - 1].kind is .Gt | .Defer | .Errdefer
 }
 

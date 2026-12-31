@@ -1133,6 +1133,43 @@ test "a comparison is no call, whatever its lines look like" {
     }
 }
 
+test "a comparison that the new layout would turn into a call gets its own line" {
+    assert_becomes("fn f() { (x < y, a is // c\n.None, x > (y / 2)) }", """
+        fn f() {
+            (
+                x
+                    < y,
+                a
+                    is // c
+                .None,
+                x > (y / 2),
+            )
+        }
+
+        """)?
+    assert_stays("fn f() {\n    quote {\n        $$tr.pack: : // c\n        <u8>()\n    }\n}\n")?
+    assert refusal("fn f() { [Self\n.B] }").contains("`.` after `Self`") == false
+    assert refusal("fn f() { [Self, .B] }").contains("`.` after `Self`")
+}
+
+test "a comment before a comma that goes away settles in one run" {
+    assert_becomes("fn f() { dbg((1 + 2) // sum\n,) }", """
+        fn f() {
+            dbg(
+                (1 + 2), // sum
+            )
+        }
+
+        """)?
+    for source in [
+        "fn f() { (x < y, [is\n.None,], x > (y)) }",
+        "fn f() { (x\n< y, (x, v is .None\n.a), x > (y)) }",
+        "fn f() { (x\n< y, a.assert is // c\n.None, x > (y)) }",
+    ] {
+        let _ = formatted(source, Style {})?
+    }
+}
+
 test "type arguments that end their line keep that line's end" {
     assert_stays("fn f() {\n    match x {\n        .A\n            if a<b>\n            => c\n        _ => d\n    }\n}\n")?
 }

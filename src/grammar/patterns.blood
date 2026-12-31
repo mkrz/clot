@@ -198,6 +198,8 @@ pub fn Parser.field_gap(mut p: Parser, stays: bool) {
 /// only line breaks stood between them, so the separators there stay.
 @overflow(wrap)
 pub fn Parser.note_less(mut p: Parser, at: u64) {
+    p.decisions.push(at * 2)
+    p.note_risk(at)
     p.less_end = if may_take_type_args(p.tokens, at, p.quotes > 0) {
         joined_types(p.tokens, p.pairs, at + 1)
     } else {
@@ -282,7 +284,9 @@ pub fn Parser.fields_follow(mut p: Parser) -> bool {
     if !fields && body_below && p.tokens[end + 1].kind is .LBrace && p.reads_fields(shape, below, false) {
         // In `if if a is b {}`, the outer body has to stay below.
         p.line_starts = end + 1
+        p.risky = true
     }
+    p.decisions.push(open * 2 + (if fields { 1 } else { 0 }))
     if !p.holds_names(open) { return fields }
     if fields {
         p.bare_fields = end + 1
@@ -292,11 +296,14 @@ pub fn Parser.fields_follow(mut p: Parser) -> bool {
         // A `|` gets a space behind it, so it never looks like a closure's.
         if !(p.tokens[end + 1].kind is .Pipe) && !p.reads_fields(.Names, below, body_below) {
             p.names_end = end
+            p.risky = true
         }
     } else if p.reads_fields(.Names, true, body_below) {
         p.names_end = end
+        p.risky = true
     } else if p.reads_fields(.Names, false, body_below) {
         p.body_below = open
+        p.risky = true
     }
     fields
 }

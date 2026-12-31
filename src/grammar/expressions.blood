@@ -332,6 +332,10 @@ pub fn Parser.attached(mut p: Parser, literals: bool) -> Shape fails { SyntaxErr
             .Colon => {
                 if p.quotes == 0 || !(p.kind_at(1) is .Colon) { break }
                 p.take_attached()
+                if p.tokens[p.pos + 1].flags & HAS_COMMENT != 0 {
+                    // Blood takes `::` for a path if no `<` follows on its line.
+                    p.gap = SPACE
+                }
                 p.take()
                 p.type_args()?
                 p.splice_call()?
@@ -410,6 +414,7 @@ pub fn Parser.tests_literal(mut p: Parser, base: Base) -> bool {
     }
     if fits && !(tested && p.prefers_fields) && p.may_hold_fields(p.pos) {
         p.names_end = end
+        p.risky = true
     }
     fits
 }
@@ -418,8 +423,16 @@ pub fn Parser.tests_literal(mut p: Parser, base: Base) -> bool {
 pub fn Parser.primary(mut p: Parser, literals: bool) -> Shape fails { SyntaxError } {
     let k = p.kind()
     match k {
-        .Word | .SelfValue | .SelfType => {
+        .Word | .SelfValue => {
             p.take()
+            return .Atom
+        }
+        .SelfType => {
+            p.take()
+            if !(p.kind() is .Dot) { fail p.expected("`.` after `Self`") }
+            if p.on_new_line() {
+                p.risky = true
+            }
             return .Atom
         }
         .Number | .Text | .Bytes | .CText | .Char | .True | .False => {
