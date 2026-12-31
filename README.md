@@ -7,7 +7,7 @@
 
 <p align="center">
   <strong>Stop the bleeding.</strong> A fast, opinionated formatter for <a href="https://github.com/anomalyco/blood">Blood</a>, written in Blood and shipped as a single binary.<br>
-  Checks 4.35 million lines of unformatted Blood in 0.21 s on 20 threads.
+  Checks 4.35 million lines of unformatted Blood in 0.20 s on 20 threads.
 </p>
 
 ```console
@@ -65,14 +65,9 @@ bpm,stable,
 **After** (`clot --stdin`)
 
 ```blood
-pub fn triage(patient: str, systolic: u64, diastolic: u64) -> Reading
-    needs { Monitor }
-    fails { NoPulse, Unplugged }
-{
+pub fn triage(patient: str, systolic: u64, diastolic: u64) -> Reading needs { Monitor } fails { NoPulse, Unplugged } {
     let bpm = Monitor.pulse(patient)?
-    if bpm == 0 {
-        fail NoPulse { patient }
-    }
+    if bpm == 0 { fail NoPulse { patient } }
     let stable = bpm >= 50 && bpm <= 110 && systolic < 140 && diastolic < 90
     Reading {
         bpm
@@ -83,24 +78,40 @@ pub fn triage(patient: str, systolic: u64, diastolic: u64) -> Reading
 
 clot makes formatting choices so you don't have to argue about them:
 
-- Targets 100 columns and indents with four spaces by default.
+- Targets 120 columns and indents with four spaces by default.
+- Keeps a function's whole signature on one line up to 200 columns, so one search for `fn name` shows parameters, result, `needs` and `fails`. Longer ones move `needs` and `fails` to their own lines first, then split the parameters.
+- Puts a lone `return`, `fail`, `break` or `continue` on the line of its `if`. Other short bodies stay on one line if you wrote them that way.
 - Gives each statement its own line and drops redundant trailing semicolons.
 - Adds trailing commas when `(...)` or `[...]` break across lines; multiline `{...}` gets none.
-- Moves `needs` and `fails` to their own lines before it splits the parameters, so a search for `fn name` also finds the parameters and the result type.
 - Fills lists of numbers and other short values. If the source lays them out as a grid, the grid stays.
 - Keeps a struct, an enum or a struct literal multiline when you put a newline after `{`. Without one, it stays on one line if it fits.
 - Preserves blank lines between statements and declarations, collapsing runs to at most one.
 - Keeps code in source order and leaves strings and comments intact (apart from stripping trailing spaces on comments).
 
+## Made for coding agents
+
+Agents search, read and edit code line by line, so the default style was tested with them. Claude Sonnet 5.6 worked on copies of the [public Blood repository](https://github.com/anomalyco/blood) that differ only in layout:
+
+| Task | Compared with | Tool calls | Output tokens | Time | Cost |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Read 120 long signatures | the authors' own layout | −32% | −11% | −8% | −20% |
+| 30 everyday tasks: look up, trace, edit | the authors' own layout | no measurable difference | | | |
+
+- **Long signatures** have at least two parameters and a `needs` or `fails` clause. The first row is 72 runs; every 95% interval excludes zero, and answers were as accurate (98.3% against 98.1%).
+- **Everyday tasks** are 120 runs with a slightly earlier version of the style, whose signatures stayed on one line only up to 160 columns.
+- **Safety:** none of the 6,051 files that Blood's parser reads changes its meaning, and formatting twice changes nothing.
+
+This is one model and one code base. The layout helps where a search has to show a whole signature; elsewhere no difference was measurable.
+
 ## Benchmarks
 
-| Task | blood-fmt 0.1.0 | clot, one core | clot, all cores |
+| Task | Another Blood formatter | clot, one core | clot, all cores |
 | --- | ---: | ---: | ---: |
-| Check unformatted code | 17.1 s | 1.9 s (9.2×) | 0.21 s (80×) |
-| Check formatted code | 6.8 s | 1.9 s (3.5×) | 0.22 s (31×) |
-| Format and write | 37.4 s | 3.3 s (11×) | 0.44 s (86×) |
+| Check unformatted code | 16.9 s | 1.8 s (9.3×) | 0.20 s (86×) |
+| Check formatted code | 6.8 s | 2.0 s (3.4×) | 0.21 s (32×) |
+| Format and write | 38.9 s | 3.2 s (12×) | 0.41 s (94×) |
 
-Median wall time on the [public Blood repository](https://github.com/anomalyco/blood): 6,248 files, 4.35 million lines, 218 MB, on a Threadripper 1920X with 20 threads. In the second row, each formatter checks its own output. In the last row, part of blood-fmt's time goes into flushing every file to disk, which clot leaves to the operating system. Run [tools/bench.sh](tools/bench.sh) to measure on your own codebase.
+Median wall time on the [public Blood repository](https://github.com/anomalyco/blood): 6,248 files, 4.35 million lines, 218 MB, on a Threadripper 1920X with 20 threads. In the second row, each formatter checks its own output. The other formatter uses one core, and in the last row part of its time goes into flushing every file to disk, which clot leaves to the operating system. Run [tools/bench.sh](tools/bench.sh) to compare clot with any formatter on your own codebase.
 
 **Why it's fast:** clot lexes 64 bytes at a time with SIMD, uses a compact state table to accept already-formatted lines whole, and parses in a single pass into a flat list of layout steps with group widths measured upfront so the printer needs no lookahead. The printer copies unchanged runs of source bytes verbatim (and stops at the first diff under `--check`), while a worker pool distributes files across available cores.
 
@@ -153,7 +164,8 @@ Generate a starter config with `clot --init`:
 
 ```blood
 Clot {
-    line_width: 100
+    line_width: 120
+    signature_width: 200
     indent_width: 4
     use_tabs: false
     line_ending: .Lf
@@ -166,7 +178,8 @@ Any omitted setting keeps its default:
 
 | Setting | Default | Accepted values |
 | --- | --- | --- |
-| `line_width` | `100` | `20`–`400` columns |
+| `line_width` | `120` | `20`–`400` columns |
+| `signature_width` | `200` | `20`–`400` columns; never less than `line_width` |
 | `indent_width` | `4` | `1`–`8` |
 | `use_tabs` | `false` | `true` or `false` |
 | `line_ending` | `.Lf` | `.Lf` or `.Crlf` |
@@ -187,7 +200,7 @@ Once `clot` is on `PATH`, add a formatting check to GitHub Actions (`CI=true` se
 
 ## Credits
 
-clot takes inspiration from [oxfmt](https://oxc.rs/docs/guide/usage/formatter) and [blood-fmt](https://github.com/uhvesta/blood-fmt). It shares no code with either project.
+clot takes inspiration from [oxfmt](https://oxc.rs/docs/guide/usage/formatter). It shares no code with it.
 
 ## License
 
