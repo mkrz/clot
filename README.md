@@ -6,7 +6,7 @@
 </p>
 
 <p align="center">
-  <strong>Stop the bleeding.</strong> A fast, opinionated formatter for <a href="https://github.com/anomalyco/blood">Blood</a>, written in Blood and shipped as a single binary.<br>
+  <strong>Stop the bleeding.</strong> An opinionated formatter for <a href="https://github.com/anomalyco/blood">Blood</a>, written in Blood and shipped as a single binary.<br>
   Checks 4.35 million lines of unformatted Blood in 0.23 s on 20 threads.
 </p>
 
@@ -76,10 +76,10 @@ pub fn triage(patient: str, systolic: u64, diastolic: u64) -> Reading needs { Mo
 }
 ```
 
-clot makes formatting choices so you don't have to argue about them:
+The style:
 
 - Targets 120 columns and indents with four spaces by default. Names, strings, comments and types never break, so a very long one can run over.
-- Keeps a function's whole signature on one line up to 200 columns, so one search for `fn name` shows parameters, result, `needs` and `fails`. Longer ones move `needs` and `fails` to their own lines first, then split the parameters.
+- Keeps a function's whole signature on one line up to 200 columns, with `needs` and `fails`. Longer ones move `needs` and `fails` to their own lines first, then split the parameters.
 - Puts a lone `return`, `fail`, `break` or `continue` on the line of its `if` if there is no `else`, and a function, closure, arm or block with one short expression on one line. Other `if`s, loops, `match` and `quote` stay on one line if they fit and you wrote them that way.
 - Gives each statement its own line and drops redundant trailing semicolons.
 - Adds trailing commas when `(...)` or `[...]` break across lines; multiline `{...}` gets none, except the list of a layer (`layer Host = { A, B }`), where Blood needs the commas.
@@ -88,20 +88,19 @@ clot makes formatting choices so you don't have to argue about them:
 - Preserves blank lines between statements and declarations, collapsing runs to at most one.
 - Keeps code in source order and leaves strings and comments intact (apart from stripping trailing spaces on comments).
 
-## Made for coding agents
+## Tests
 
-Agents search, read and edit code line by line, so the default style was tested with them. Claude Sonnet 5.6 worked on copies of the [public Blood repository](https://github.com/anomalyco/blood) that differ only in layout:
+Blood's own parser compared the syntax trees before and after formatting. Every result was formatted a second time to see whether it changes.
 
-| Task | Compared with | Tool calls | Output tokens | Time | Cost |
-| --- | --- | ---: | ---: | ---: | ---: |
-| Read 120 long signatures | the authors' own layout | −32% | −11% | −8% | −20% |
-| 30 everyday tasks: look up, trace, edit | the authors' own layout | no measurable difference | | | |
+| Input | Result |
+| --- | --- |
+| 6,051 files of the [public Blood repository](https://github.com/anomalyco/blood) at six line widths | 0 trees changed, 0 files changed by a second run, 0 refused |
+| 133,740 random valid programs | 0 trees changed, 0 changed by a second run, 5 refused |
+| 6.7 million generated combinations of expressions, comments and line breaks, not all of them valid Blood | 0 trees changed, 0 changed by a second run |
 
-- **Long signatures** have at least two parameters and a `needs` or `fails` clause. This is a stress test, not everyday work: each run had to start with one search for `fn name` without context lines, so a signature that spans lines costs another read. The first row is 72 runs; every 95% interval excludes zero, and answers were as accurate (98.3% against 98.1%; an answer names every parameter and type, and a missing `mut` or `move` doesn't count as wrong).
-- **Everyday tasks** left the steps to the agent. They are 120 runs with a slightly earlier version of the style, whose signatures stayed on one line only up to 160 columns.
-- **Safety:** none of the 6,051 files that Blood's parser reads changes its meaning, and formatting twice changes nothing. Where a new layout could make Blood read the code differently, clot reads its own result back, and refuses the file rather than change what it means.
+The Blood repository has 197 more `.blood` files, which its parser doesn't read on their own, so their trees weren't compared. If clot can't lay out a file without a change to its meaning, it reports the file and leaves it as it is.
 
-This is one model and one code base. The layout helps where a search has to show a whole signature; elsewhere no difference was measurable.
+[tools/agree.sh](tools/agree.sh) formats Blood's repository twice, with and without the shortcut for lines that already look right, and compares the results.
 
 ## Benchmarks
 
@@ -113,7 +112,7 @@ This is one model and one code base. The layout helps where a search has to show
 
 Median wall time on the [public Blood repository](https://github.com/anomalyco/blood): 6,248 files, 4.35 million lines, 218 MB, on a Threadripper 1920X with 20 threads. Run [tools/bench.sh](tools/bench.sh) to measure clot on your own codebase.
 
-**Why it's fast:** clot lexes 64 bytes at a time with SIMD, uses a compact state table to accept already-formatted lines whole, and parses in a single pass into a flat list of layout steps with group widths measured upfront so the printer needs no lookahead. The printer copies unchanged runs of source bytes verbatim (and stops at the first diff under `--check`), while a worker pool distributes files across available cores.
+**How it works:** clot lexes 64 bytes at a time with SIMD and parses in one pass into a flat list of layout steps. A state table accepts lines that already look right. The printer copies unchanged runs of source bytes and, under `--check`, stops at the first difference. Files are spread over all cores.
 
 ## Usage
 

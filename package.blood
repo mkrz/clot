@@ -1,4 +1,4 @@
-/// `clot`: an opinionated and very fast formatter for Blood.
+/// `clot`: an opinionated formatter for Blood.
 Package {
     name: "clot"
     version: "0.1.0"
