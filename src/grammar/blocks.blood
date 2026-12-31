@@ -518,7 +518,7 @@ pub fn Parser.pipe_closure(mut p: Parser, literals: bool) -> Shape fails { Synta
             p.closure_param()?
             p.list_step(.Pipe)?
         }
-        p.gap = TIGHT
+        p.gap = p.gap_before_pipe()
         p.take()
     }
     if p.kind() is .Arrow {

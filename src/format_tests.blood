@@ -1185,6 +1185,19 @@ test "a call on a new line stays apart from a value that would take it" {
     assert_becomes("fn f() {\n    try\n        .a()\n}", "fn f() { try.a() }\n")?
 }
 
+test "a word behind a dot is a name, also for the line scanner" {
+    for first in ["(a ?? b).fail", "(a).is(b)", "b\"0\"[0]", "(a).return"] {
+        for last in ["match x {\n.A => b\n_ => c }", "{ x => b\nc }", "[b,\nc]", "T {\na: b }"] {
+            let _ = formatted("fn f() { g($first, $last) }", Style {})?
+            let _ = formatted("fn f() {\n    g(\n        $first,\n        $last,\n    )\n}\n", Style {})?
+        }
+    }
+}
+
+test "two pipes never become one operator" {
+    assert_becomes("fn f() { g(|_: |u64|,| {}) }", "fn f() { g(|_: |u64| | {}) }\n")?
+}
+
 test "a chain of calls is as wide on one line as on many" {
     let source = "pub fn ok() -> bool {\n    \" foo \"\n        .trim()\n        .replace(\"f\", \"b\")\n        .contains(\"boo\")\n}\n"
     for width in 60..90 {

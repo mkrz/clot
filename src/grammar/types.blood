@@ -157,8 +157,15 @@ pub fn Parser.type_list(mut p: Parser, open: Kind, close: Kind) fails { SyntaxEr
         }
         p.list_step(close)?
     }
-    p.gap = TIGHT
+    p.gap = if close is .Pipe { p.gap_before_pipe() } else { TIGHT }
     p.take()
+}
+
+/// The gap before a closing `|`: behind another one, both would read as `||`.
+@overflow(wrap)
+pub fn Parser.gap_before_pipe(p: Parser) -> u64 {
+    let last = if p.tokens[p.pos - 1].kind is .Comma { p.pos - 2 } else { p.pos - 1 }
+    if last > 0 && p.tokens[last].kind is .Pipe | .OrOr { SPACE } else { TIGHT }
 }
 
 /// After an item of a list that stays on one line: a comma, or nothing before `close`.

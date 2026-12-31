@@ -748,6 +748,11 @@ priv fn line_shape(tokens: [Token], pairs: [u32], first: u64, end: u64) -> Shape
             i = pairs[i].to_u64() + 1
             continue
         }
+        if i > first && tokens[i - 1].kind is .Dot {
+            // Behind a dot every word is a name.
+            i += 1
+            continue
+        }
         if k is .Is | .Fail | .Return | .Break
             || i > first && operator_level(k) > 0 && !t.touches() && !(k is .Minus && tokens[i + 1].touches())
         {
@@ -759,7 +764,9 @@ priv fn line_shape(tokens: [Token], pairs: [u32], first: u64, end: u64) -> Shape
 }
 
 @inline(always)
-priv fn follows_value(k: Kind) -> bool { k.is_member() || k is .RParen | .RBracket | .RBrace | .Question | .Gt | .Text }
+priv fn follows_value(k: Kind) -> bool {
+    k.is_member() || k is .RParen | .RBracket | .RBrace | .Question | .Gt | .Text | .Bytes | .CText | .Char
+}
 
 /// Whether the token at `at`, on a new line, could still belong to the line before it.
 @inline(always)
