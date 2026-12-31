@@ -97,8 +97,8 @@ Agents search, read and edit code line by line, so the default style was tested 
 | Read 120 long signatures | the authors' own layout | −32% | −11% | −8% | −20% |
 | 30 everyday tasks: look up, trace, edit | the authors' own layout | no measurable difference | | | |
 
-- **Long signatures** have at least two parameters and a `needs` or `fails` clause. The first row is 72 runs; every 95% interval excludes zero, and answers were as accurate (98.3% against 98.1%).
-- **Everyday tasks** are 120 runs with a slightly earlier version of the style, whose signatures stayed on one line only up to 160 columns.
+- **Long signatures** have at least two parameters and a `needs` or `fails` clause. This is a stress test, not everyday work: each run had to start with one search for `fn name` without context lines, so a signature that spans lines costs another read. The first row is 72 runs; every 95% interval excludes zero, and answers were as accurate (98.3% against 98.1%).
+- **Everyday tasks** left the steps to the agent. They are 120 runs with a slightly earlier version of the style, whose signatures stayed on one line only up to 160 columns.
 - **Safety:** none of the 6,051 files that Blood's parser reads changes its meaning, and formatting twice changes nothing.
 
 This is one model and one code base. The layout helps where a search has to show a whole signature; elsewhere no difference was measurable.
