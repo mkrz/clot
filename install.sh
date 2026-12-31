@@ -54,10 +54,15 @@ mkdir -p "$dir/"
 [ ! -d "$dir/clot" ] || die "$dir/clot is a folder"
 cp clot "$dir/.clot.new"
 chmod 755 "$dir/.clot.new"
-version=$("$dir/.clot.new" --version) || {
-    rm -f "$dir/.clot.new"
-    die "the downloaded clot doesn't run on this system"
-}
+# An empty file runs too, so what it says counts and not only that it runs.
+version=$("$dir/.clot.new" --version 2>/dev/null) || version=
+case $version in
+    "clot "[0-9]*) ;;
+    *)
+        rm -f "$dir/.clot.new"
+        die "the downloaded clot doesn't run on this system"
+        ;;
+esac
 mv "$dir/.clot.new" "$dir/clot"
 echo "installed $version to $dir/clot"
 case ":$PATH:" in
