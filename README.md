@@ -124,6 +124,8 @@ The Blood repository has 197 more `.blood` files, which its parser doesn't read 
 
 Median wall time on the [public Blood repository](https://github.com/anomalyco/blood): 6,248 files, 4.35 million lines, 218 MB, on a Threadripper 1920X with 20 threads. Run [tools/bench.sh](tools/bench.sh) to measure clot on your own codebase.
 
+On Windows 11 (a virtual machine on the same processor, 8 threads), the same repository takes 1.1 s to check and 16 s to format and write, where creating and renaming 6,006 files sets the pace. The first check after a fresh checkout took 18 to 21 s: Microsoft Defender scans every new file when a program first opens it. Its own performance recording counted 159 s of scans of `.blood` files, spread over the 8 threads.
+
 **How it works:** clot lexes 64 bytes at a time with SIMD and parses in one pass into a flat list of layout steps. A state table accepts lines that already look right. The printer copies unchanged runs of source bytes and, under `--check`, stops at the first difference. Files are spread over all cores.
 
 ## Usage
