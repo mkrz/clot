@@ -49,7 +49,7 @@ test "a config sets what it names and keeps the other defaults" {
     assert c.ignores("vendor/a/b.blood")
     assert c.ignores("src/x.gen.blood")
     assert !c.ignores("src/x.blood")
-    assert Config.parse(FIRST_CONFIG)?.style == Style {}
+    assert Config.parse(first_config())?.style == default_style()
 }
 
 test "a config problem names its line" {
@@ -72,17 +72,17 @@ test "a package that reads its own folder needs the dotted name" {
 }
 
 test "check reports bleeding files plainly and changes nothing" {
-    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, std.tasks.PoolTasks } {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, std.tasks.PoolTasks, AccessSys } {
         put("/w/a.blood", "fn  a() {}\n")?
         put("/w/b.blood", "fn b() {}\n")?
         assert run(["--check", "/w"]) == 1
-        assert std.sys.Stdio.Capture.stdout_text()? == "/w/a.blood\n1 file still bleeding\n"
+        assert std.sys.Stdio.Capture.stdout_text()? == "${shown("/w/a.blood")}\n1 file still bleeding\n"
         assert std.sys.Fs.read_text("/w/a.blood")? == "fn  a() {}\n"
     }
 }
 
 test "formatting writes only what differs and then all is clotted" {
-    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, std.tasks.PoolTasks } {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, std.tasks.PoolTasks, AccessSys } {
         put("/w/a.blood", "fn  a() {}\n")?
         put("/w/b.blood", "fn b() {}\n")?
         assert run(["/w"]) == 0
@@ -93,19 +93,19 @@ test "formatting writes only what differs and then all is clotted" {
 }
 
 test "a broken file is reported, left alone and doesn't stop the others" {
-    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, std.tasks.PoolTasks } {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, std.tasks.PoolTasks, AccessSys } {
         put("/w/a.blood", "fn  a() {}\n")?
         put("/w/bad.blood", "fn  b( {\n")?
         assert run(["/w"]) == 2
         assert std.sys.Fs.read_text("/w/a.blood")? == "fn a() {}\n"
         assert std.sys.Fs.read_text("/w/bad.blood")? == "fn  b( {\n"
-        assert std.sys.Stdio.Capture.stderr_text()? == "/w/bad.blood:1:8: this bracket is never closed\n"
+        assert std.sys.Stdio.Capture.stderr_text()? == "${shown("/w/bad.blood")}:1:8: this bracket is never closed\n"
         assert std.sys.Stdio.Capture.stdout_text()? == "1 file clotted.\n1 file could not be formatted\n"
     }
 }
 
 test "the nearest config wins and a bad one stops the run" {
-    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, std.tasks.PoolTasks } {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, std.tasks.PoolTasks, AccessSys } {
         put("/w/clot.blood", "Clot { indent_width: 2 }\n")?
         put("/w/a.blood", "fn a() { b(); c() }\n")?
         put("/w/sub/.clot.blood", "Clot { indent_width: 8 }\n")?
@@ -120,8 +120,101 @@ test "the nearest config wins and a bad one stops the run" {
     }
 }
 
+test "ignored folders count from the config's folder, also at the root" {
+    // Windows has a root per drive, and the file system in memory has no drives.
+    if std.os.target() is .Windows { return }
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, std.tasks.PoolTasks, AccessSys } {
+        put("/clot.blood", "Clot { ignore: [\"vendor/**\"] }\n")?
+        put("/vendor/in/a.blood", "fn  a() {}\n")?
+        put("/w/clot.blood", "Clot { ignore: [\"vendor/**\"] }\n")?
+        put("/w/vendor/in/a.blood", "fn  a() {}\n")?
+        put("/w/a.blood", "fn  a() {}\n")?
+        assert run(["--check", "/w", "/vendor"]) == 1
+        assert std.sys.Stdio.Capture.stdout_text()? == "${shown("/w/a.blood")}\n1 file still bleeding\n"
+    }
+}
+
+test "a file that several paths lead to counts once" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, std.tasks.PoolTasks, AccessSys } {
+        put("/w/a.blood", "fn  a() {}\n")?
+        assert run(["--check", "/w/a.blood", "/w", "/w/../w/./a.blood"]) == 1
+        assert std.sys.Stdio.Capture.stdout_text()?.ends_with("\n1 file still bleeding\n")
+    }
+}
+
+test "links to one file count once and hard links count each" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, std.tasks.PoolTasks, AccessSys } {
+        put("/w/a.blood", "fn  a() {}\n")?
+        std.sys.Fs.link_os(std.path.OsPath.from_str("/w/a.blood"), std.path.OsPath.from_str("/w/b.blood"))?
+        std.sys.Fs.symlink("/w/a.blood", "/w/c.blood")?
+        assert run(["--check", "/w/a.blood", "/w/b.blood", "/w/c.blood"]) == 1
+        assert std.sys.Stdio.Capture.stdout_text()?.ends_with("\n2 files still bleeding\n")
+    }
+}
+
+test "the order of the arguments doesn't choose the config of a file with two paths" {
+    for order in [["/w/one/a.blood", "/w/two/b.blood"], ["/w/two/b.blood", "/w/one/a.blood"]] {
+        provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, std.tasks.PoolTasks, AccessSys } {
+            put("/w/one/clot.blood", "Clot { indent_width: 2 }\n")?
+            put("/w/two/clot.blood", "Clot { indent_width: 8 }\n")?
+            put("/w/one/a.blood", "fn a() { b(); c() }\n")?
+            std.sys.Fs.symlink("/w/one/a.blood", "/w/two/b.blood")?
+            assert run(order) == 0
+            assert std.sys.Fs.read_text("/w/one/a.blood")? == "fn a() {\n  b()\n  c()\n}\n"
+        }
+    }
+}
+
+test "a folder behind a link isn't mixed up with the one beside it" {
+    if std.os.target() is .Windows { return }
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, std.tasks.PoolTasks, AccessSys } {
+        put("/w/x.blood", "fn  a() {}\n")?
+        put("/w/sub/x.blood", "fn a() {}\n")?
+        put("/w/sub/tree/y.blood", "fn a() {}\n")?
+        std.sys.Fs.symlink("sub/tree", "/w/link")?
+        assert run(["--check", "/w/link/../x.blood", "/w/x.blood"]) == 1
+        assert std.sys.Stdio.Capture.stdout_text()? == "/w/x.blood\n1 file still bleeding\n"
+    }
+}
+
+test "a path loses its leading dot and nothing more" {
+    assert without_dot("./a.blood") == "a.blood"
+    assert without_dot(".//w/a.blood") == "w/a.blood"
+    assert without_dot("../a.blood") == "../a.blood"
+    assert without_dot(".a/b.blood") == ".a/b.blood"
+}
+
+test "the part of a path below a folder" {
+    assert below("/w", "/w/a/b.blood") is .Some("a/b.blood")
+    assert below("/w", "/www/a.blood") is .None
+    if !(std.os.target() is .Windows) {
+        assert below("/", "/a.blood") is .Some("a.blood")
+        assert below("/w\\", "/w\\/a.blood") is .Some("a.blood")
+    } else {
+        assert below("C:/w", "c:/W/a/b.blood") is .Some("a/b.blood")
+        assert below("C:/", "C:/a.blood") is .Some("a.blood")
+        assert below("//server/share", "//server/share/a.blood") is .Some("a.blood")
+        assert below("C:/w", "D:/w/a.blood") is .None
+        assert comparable(r"\\?\C:\w\a.blood") == "C:/w/a.blood"
+        assert comparable(r"\\?\C:\w.\a.blood") == r"\\?\C:\w.\a.blood"
+        assert comparable(r"\\?\UNC\server\share\a.blood") == "//server/share/a.blood"
+    }
+}
+
+test "an automatic line ending follows the first line break outside strings" {
+    assert Config.parse("Clot { line_ending: .Auto }")?.style == Style { keep_ending: true }
+    assert Config.parse("Clot { line_ending: .Lf }")?.style == Style {}
+    assert config_problem("Clot { line_ending: .Cr }") == "1: expected `.Lf`, `.Crlf` or `.Auto`"
+    let style = Style { keep_ending: true }
+    assert formatted("fn  a() {}\r\nfn b() {}\n", style)? == "fn a() {}\r\nfn b() {}\r\n"
+    assert formatted("fn  a() {}\nfn b() {}\r\n", style)? == "fn a() {}\nfn b() {}\n"
+    assert formatted("fn  a() {}", style)? == "fn a() {}\n"
+    let text = "priv const A: str =\r\n    \"\"\"\n    a\n    \"\"\"\nfn  x() {}\n"
+    assert formatted(text, style)?.ends_with("\r\nfn x() {}\r\n")
+}
+
 test "standard input goes to standard output" {
-    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, std.tasks.PoolTasks } {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, std.tasks.PoolTasks, AccessSys } {
         std.sys.Stdio.Capture.feed_text("fn  a( ) {}")
         assert run(["--stdin"]) == 0
         assert std.sys.Stdio.Capture.stdout_text()? == "fn a() {}\n"

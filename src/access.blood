@@ -1,0 +1,50 @@
+/// Who may read and write a file. Windows keeps that in an access list. Elsewhere the mode says it.
+namespace clot
+
+@target(os: "windows")
+pub shareable extern service AccessSys {
+    fn read(@ptr path: [u16], what: u32, @ptr mut into: [u8], size: u32, mut needed: u32) -> i32 = "GetFileSecurityW"
+    fn write(@ptr path: [u16], what: u32, @ptr from: [u8]) -> i32 = "SetFileSecurityW"
+    fn last_error() -> u32 = "GetLastError"
+}
+
+priv const ACCESS_LIST: u32 = 4
+priv const TOO_SMALL: u32 = 122
+
+/// Gives the new file `draft` the access list of `path`. A new file only has what its folder hands
+/// down, which would drop an entry or a lock someone put on the file itself.
+pub fn copy_access(path: str, draft: str) needs { AccessSys } fails { std.sys.IoError } {
+    if !(std.os.target() is .Windows) { return }
+    let wanted = access_list(path)?
+    if std.bytes.eq(wanted, access_list(draft)?) { return }
+    // The flags start at byte 2. A list that came down from the folder (4 in byte 3) only stays marked
+    // as such if the caller asks for it (1 in byte 3).
+    if wanted[3] & 4 != 0 {
+        wanted[3] |= 1
+    }
+    if std.os.target() is .Windows {
+        if AccessSys.write(std.sys.to_win32_wide_path(draft), ACCESS_LIST, wanted) == 0 {
+            fail std.sys.win_error_to_io(AccessSys.last_error(), path)
+        }
+    }
+}
+
+priv fn access_list(path: str) -> Vec<u8> needs { AccessSys } fails { std.sys.IoError } {
+    if std.os.target() is .Windows {
+        let wide = std.sys.to_win32_wide_path(path)
+        let size: u32 = 1024
+        loop {
+            let list: Vec<u8> = Vec.filled(size.to_u64(), 0)
+            let needed: u32 = 0
+            if AccessSys.read(wide, ACCESS_LIST, mut list, size, mut needed) != 0 {
+                list.truncate(std.num.min(needed, size).to_u64())
+                return list
+            }
+            let error = AccessSys.last_error()
+            if error != TOO_SMALL || needed <= size { fail std.sys.win_error_to_io(error, path) }
+            size = needed
+        }
+    } else {
+        []
+    }
+}

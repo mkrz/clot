@@ -27,13 +27,27 @@ pub fn Formatter.format(mut f: Formatter, mut source: std.bytes.Bytes, style: St
     f.run(source.view_of(), n, style, check_only)?
 }
 
+/// Whether the first line break is a CRLF. One inside a string doesn't count: it stays as it is, while
+/// the layout may drop the ones in front of it, and then a second run would start from another one.
+priv fn Lexed.has_crlf(found: Lexed, src: [u8]) -> bool {
+    let from: u64 = 0
+    for t in found.tokens {
+        let at = std.bytes.find_byte(src, from, t.lo.to_u64(), '\n')
+        if at < t.lo.to_u64() { return at > 0 && src[at - 1] == '\r' }
+        from = t.hi.to_u64()
+    }
+    false
+}
+
 /// The largest file, in bytes: offsets are 32 bits wide.
 pub const MAX_SIZE: u64 = 0x7FFF_0000
 
 /// Formats `src[..n]`, which `PADDING` zero bytes must follow. Returns whether the result differs;
 /// `Formatter.result` then holds it, unless `check_only` asked for the answer alone.
-pub fn Formatter.run(mut f: Formatter, src: [u8], n: u64, style: Style, check_only: bool) -> bool fails { SyntaxError } {
+pub fn Formatter.run(mut f: Formatter, src: [u8], n: u64, wanted: Style, check_only: bool) -> bool fails { SyntaxError } {
     lex(src, n, mut f.found)?
+    let crlf = if wanted.keep_ending { f.found.has_crlf(src) } else { wanted.crlf }
+    let style = Style { crlf, ..wanted }
     f.parse(style, f.scans)?
     f.printer.start(n, f.found.start, check_only)
     f.printer.print(src, n, f.found, f.parser.ops, style)

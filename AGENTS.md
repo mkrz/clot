@@ -12,6 +12,7 @@ clot is a formatter for Blood, written in Blood. `README.md` says what it does.
 | Format this repo | `target/clot` |
 | Compare both ways to read a line on Blood's own code | `tools/agree.sh` |
 | Measure the speed on a folder of Blood code | `tools/bench.sh CLOT FOLDER` |
+| Test paths, configs and permissions on Windows | `tools\test-windows.ps1 target\clot.exe` |
 | Time each phase | `blood build clot.bench.main --release -o target/phases && target/phases LIST 5` |
 
 ## How it works
@@ -24,6 +25,7 @@ clot is a formatter for Blood, written in Blood. `README.md` says what it does.
 | `layout.blood` | The layout steps and the group widths they carry |
 | `print.blood` | Steps to text, as runs of unchanged source bytes |
 | `format.blood` | One file, from source to result. Reads a result back if the parser found something risky |
+| `access.blood` | Keeps a file's access list on Windows |
 | `files.blood`, `config.blood`, `options.blood`, `report.blood`, `main.blood` | The command line |
 
 ## Rules

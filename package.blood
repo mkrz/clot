@@ -13,4 +13,10 @@ Package {
             allow_ffi: true
         },
     ]
+    ffi: Ffi {
+        symbols: ["GetFileSecurityW", "SetFileSecurityW", "GetLastError"]
+        // libvcruntime puts the few functions clot needs from the Visual C++ runtime into the binary.
+        // Without it, clot wouldn't start on a Windows that doesn't have that runtime installed.
+        windows: Link { libs: ["advapi32", "libvcruntime"] }
+    }
 }

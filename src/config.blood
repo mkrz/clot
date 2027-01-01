@@ -3,10 +3,14 @@ namespace clot
 
 /// What one `clot.blood` says. Its `ignore` patterns count from the folder it lies in.
 pub struct Config {
-    pub style: Style = Style {}
+    pub style: Style = default_style()
     pub ignore: Vec<walk.Glob> = []
     pub folder: str = ""
 }
+
+/// The style without a config. On Windows a file keeps its line ending, as Git may check files out
+/// with CRLF there and turn them back into LF for the commit.
+pub fn default_style() -> Style { Style { keep_ending: std.os.target() is .Windows } }
 
 /// Both names work. The second one is for a package whose folder is also its source folder, where
 /// Blood would read `clot.blood` as code.
@@ -94,12 +98,13 @@ priv fn ConfigReader.setting(mut r: ConfigReader, mut config: Config) fails { Co
         "use_tabs" => config.style.use_tabs = r.flag()?
         "final_newline" => config.style.final_newline = r.flag()?
         "line_ending" => {
-            r.expect(.Dot, "`.Lf` or `.Crlf`")?
-            match r.word() {
-                "Lf" => config.style.crlf = false
-                "Crlf" => config.style.crlf = true
-                _ => fail r.wrong("expected `.Lf` or `.Crlf`")
+            r.expect(.Dot, "`.Lf`, `.Crlf` or `.Auto`")?
+            let ending = r.word()
+            if ending != "Lf" && ending != "Crlf" && ending != "Auto" {
+                fail r.wrong("expected `.Lf`, `.Crlf` or `.Auto`")
             }
+            config.style.crlf = ending == "Crlf"
+            config.style.keep_ending = ending == "Auto"
             r.at += 1
         }
         "ignore" => {
@@ -107,7 +112,7 @@ priv fn ConfigReader.setting(mut r: ConfigReader, mut config: Config) fails { Co
             while !(r.tokens[r.at].kind is .RBracket) {
                 let text = r.word()
                 if !text.starts_with("\"") || text.starts_with("\"\"\"") || text.contains("\\") || text.contains("$$") {
-                    fail r.wrong("expected a pattern in plain quotes")
+                    fail r.wrong("expected a pattern in plain quotes with `/` between folders")
                 }
                 r.at += 1
                 config.ignore.push(walk.Glob.parse(text[1..text.len() - 1].clone()))
@@ -151,17 +156,14 @@ pub fn line_of(text: str, at: u64) -> u64 {
 /// Whether `config` ignores the file at `path`, both seen from the same place.
 pub fn Config.ignores(config: Config, path: str) -> bool {
     if config.ignore.is_empty() { return false }
-    let below = if path.starts_with("${config.folder}/") {
-        path[config.folder.len() + 1..].clone()
-    } else {
-        path.clone()
-    }
+    let rest = below(config.folder, path) ?? path
+    if std.os.target() is .Windows { rest = rest.replace("\\", "/") }
     // A pattern may name the file itself or any folder above it.
-    let end = below.len()
+    let end = rest.len()
     loop {
-        let kind: walk.EntryKind = if end == below.len() { .File } else { .Dir }
-        if walk.excluded(config.ignore, below[..end].clone(), kind) { return true }
-        end = parent_end(below, end)
+        let kind: walk.EntryKind = if end == rest.len() { .File } else { .Dir }
+        if walk.excluded(config.ignore, rest[..end].clone(), kind) { return true }
+        end = parent_end(rest, end)
         if end == 0 { return false }
     }
 }
@@ -177,8 +179,12 @@ priv fn parent_end(path: str, end: u64) -> u64 {
     0
 }
 
-/// The text `clot --init` writes.
-pub const FIRST_CONFIG: str = """
+/// The text `clot --init` writes: every setting with its default.
+pub fn first_config() -> str {
+    if std.os.target() is .Windows { FIRST_CONFIG.replace(".Lf", ".Auto") } else { FIRST_CONFIG }
+}
+
+priv const FIRST_CONFIG: str = """
     Clot {
         line_width: 120
         signature_width: 200

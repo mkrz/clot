@@ -26,16 +26,27 @@ The first `--check` exits with `1`; the second exits with `0`. Interactive termi
 
 ## Install
 
+Linux and macOS:
+
 ```sh
 curl -fsSL https://raw.githubusercontent.com/mkrz/clot/main/install.sh | sh
 ```
 
 [install.sh](install.sh) verifies the SHA-256 checksum and puts `clot` in `~/.local/bin`. Set `CLOT_DIR` to change the destination or `CLOT_VERSION` to pin a release.
 
+Windows, in PowerShell (starts with the first release after 0.1.0):
+
+```powershell
+irm https://raw.githubusercontent.com/mkrz/clot/main/install.ps1 | iex
+```
+
+[install.ps1](install.ps1) verifies the checksum too, puts `clot.exe` in `%LOCALAPPDATA%\Programs\clot` and adds that folder to your `PATH`. Set `$env:CLOT_DIR` or `$env:CLOT_VERSION` as above, or `$env:CLOT_NO_PATH = '1'` to leave your `PATH` alone.
+
 Prebuilt binaries are published on [GitHub Releases](https://github.com/mkrz/clot/releases) for:
 
 - **Linux x86-64** — requires glibc 2.36 or newer and an `x86-64-v3` CPU (including AVX2)
 - **macOS Apple silicon** (`arm64`) — requires macOS 15 or newer
+- **Windows x86-64** — from the first release after 0.1.0; requires an `x86-64-v3` CPU (including AVX2). The binary isn't signed, so Windows may warn about it.
 
 ### Build from source
 
@@ -45,6 +56,8 @@ Requires [Blood 0.0.25](https://github.com/anomalyco/blood/releases/tag/v0.0.25)
 blood pkg fetch
 blood build --release -o target/clot
 ```
+
+On Windows, Blood also needs `lld-link`, the MSVC C++ Build Tools and the Windows SDK.
 
 ## What it does
 
@@ -110,6 +123,8 @@ The Blood repository has 197 more `.blood` files, which its parser doesn't read 
 | Format and write | 3.3 s | 0.43 s |
 
 Median wall time on the [public Blood repository](https://github.com/anomalyco/blood): 6,248 files, 4.35 million lines, 218 MB, on a Threadripper 1920X with 20 threads. Run [tools/bench.sh](tools/bench.sh) to measure clot on your own codebase.
+
+On Windows 11 (a virtual machine on the same processor, 8 threads), the same repository takes 1.1 s to check and 16 s to format and write, where creating and renaming 6,006 files sets the pace. The first check after a fresh checkout took 18 to 21 s: Microsoft Defender scans every new file when a program first opens it. Its own performance recording counted 159 s of scans of `.blood` files, spread over the 8 threads.
 
 **How it works:** clot lexes 64 bytes at a time with SIMD and parses in one pass into a flat list of layout steps. A state table accepts lines that already look right. The printer copies unchanged runs of source bytes and, under `--check`, stops at the first difference. Files are spread over all cores.
 
@@ -180,12 +195,20 @@ Any omitted setting keeps its default:
 | `signature_width` | `200` | `20`–`400` columns; a value below `line_width` counts as `line_width` |
 | `indent_width` | `4` | `1`–`8` |
 | `use_tabs` | `false` | `true` or `false` |
-| `line_ending` | `.Lf` | `.Lf` or `.Crlf` |
+| `line_ending` | `.Lf`, on Windows `.Auto` | `.Lf`, `.Crlf` or `.Auto`, which keeps the line ending a file has (its first line break outside strings counts) |
 | `final_newline` | `true` | `true` or `false` |
-| `ignore` | `[]` | List of plain double-quoted glob patterns relative to the config's directory, e.g. `["vendor/**", "*.gen.blood"]` |
+| `ignore` | `[]` | List of plain double-quoted glob patterns relative to the config's directory, with `/` between folders on every system, e.g. `["vendor/**", "*.gen.blood"]` |
 
 - **Nearest config wins:** a config applies to its directory and everything below it. Use `--config PATH` to force one config across the whole run.
 - **Root-source packages (`.clot.blood`):** if a package's root is also its source directory, Blood treats `clot.blood` as source code and `blood check` fails. Name the file `.clot.blood` there instead — `clot --init` checks `package.blood` and picks the right name automatically. (If both exist in the same directory, `clot.blood` wins.)
+
+### Line endings on Windows
+
+Git for Windows checks files out with CRLF by default and turns them back into LF for the commit. So without a config, clot keeps the line ending each file has there, and `clot --init` writes `.Auto`. Everywhere else the default turns CRLF into LF. To get LF on every system, set `line_ending: .Lf` and add this line to `.gitattributes`:
+
+```text
+*.blood text eol=lf
+```
 
 ## CI
 
