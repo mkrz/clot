@@ -152,6 +152,19 @@ test "links to one file count once and hard links count each" {
     }
 }
 
+test "the order of the arguments doesn't choose the config of a file with two paths" {
+    for order in [["/w/one/a.blood", "/w/two/b.blood"], ["/w/two/b.blood", "/w/one/a.blood"]] {
+        provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, std.tasks.PoolTasks, AccessSys } {
+            put("/w/one/clot.blood", "Clot { indent_width: 2 }\n")?
+            put("/w/two/clot.blood", "Clot { indent_width: 8 }\n")?
+            put("/w/one/a.blood", "fn a() { b(); c() }\n")?
+            std.sys.Fs.symlink("/w/one/a.blood", "/w/two/b.blood")?
+            assert run(order) == 0
+            assert std.sys.Fs.read_text("/w/one/a.blood")? == "fn a() {\n  b()\n  c()\n}\n"
+        }
+    }
+}
+
 test "a folder behind a link isn't mixed up with the one beside it" {
     if std.os.target() is .Windows { return }
     provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, std.tasks.PoolTasks, AccessSys } {
@@ -183,6 +196,7 @@ test "the part of a path below a folder" {
         assert below("//server/share", "//server/share/a.blood") is .Some("a.blood")
         assert below("C:/w", "D:/w/a.blood") is .None
         assert comparable(r"\\?\C:\w\a.blood") == "C:/w/a.blood"
+        assert comparable(r"\\?\C:\w.\a.blood") == r"\\?\C:\w.\a.blood"
         assert comparable(r"\\?\UNC\server\share\a.blood") == "//server/share/a.blood"
     }
 }

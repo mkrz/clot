@@ -25,8 +25,6 @@ priv struct ConfigFinder {
     known: Map<str, u64>
     /// Set by `--config`, for all files.
     fixed: bool
-    /// The files taken so far, if several paths may lead to the same one.
-    taken: Set<str> = Set.new()
 }
 
 /// Collects the Blood files under `roots`, sorted by path. Without roots, that's the current folder.
@@ -60,7 +58,7 @@ pub fn find_targets(roots: [str], config_path: str) -> Targets needs { std.sys.F
         if kind.kind is .Dir {
             folders.push(root.clone())
         } else if is_blood(root) {
-            finder.add(mut found, root, roots.len() > 1)
+            finder.add(mut found, root)
         } else {
             found.problems.push("$root: not a Blood file")
         }
@@ -69,13 +67,12 @@ pub fn find_targets(roots: [str], config_path: str) -> Targets needs { std.sys.F
         folders.push(".")
     }
     if !folders.is_empty() {
-        let overlap = folders.len() < roots.len() || folders.len() > 1 && any_inside_another(folders)
         let options = walk.Options.new(folders)
         options.sorted = false
         let w = walk.Walk.new(options)
         while w.next() is .Some(entry) {
             if entry.kind is .File && is_blood(entry.name) {
-                finder.add(mut found, without_dot(entry.path), overlap)
+                finder.add(mut found, without_dot(entry.path))
             }
         }
         for path in w.all_errors() {
@@ -83,6 +80,11 @@ pub fn find_targets(roots: [str], config_path: str) -> Targets needs { std.sys.F
         }
     }
     found.files.sort_by { a, b => a.path.cmp(b.path) }
+    // After the sort, so the order of the arguments doesn't decide which path, and so which config, counts.
+    if roots.len() > 1 && (folders.len() < roots.len() || any_inside_another(folders)) {
+        let taken: Set<str> = Set.new()
+        found.files.retain { target => taken.insert(identity(target.path)) }
+    }
     found
 }
 
@@ -102,7 +104,8 @@ priv fn without_dot(path: str) -> str {
 /// The file or folder behind `path`, with every link followed. Windows drops `link\..` from a path before
 /// it looks at the links, other systems follow the link first.
 pub fn resolved(path: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
-    std.sys.Fs.resolve(if on_windows() { comparable(path) } else { path.clone() })?
+    let literal = !on_windows() || std.path.win_is_verbatim_path(path)
+    std.sys.Fs.resolve(if literal { path.clone() } else { comparable(path) })?
 }
 
 /// A text that is the same for every path to one file and differs between files, hard links included,
@@ -149,12 +152,22 @@ priv fn lacks_folder(path: str) -> bool { on_windows() && std.path.parse_win_pre
 priv fn comparable(path: str) -> str {
     let clean = std.path.normalize_in(std.path.host_flavor(), path)
     if on_windows() {
-        // `\\?\C:\a` is `C:\a` and `\\?\UNC\server\share` is `\\server\share`.
-        let kind = std.path.parse_win_prefix(clean).kind
+        // `\\?\C:\a` is `C:\a` and `\\?\UNC\server\share` is `\\server\share`. But a name that ends in a
+        // dot or a space only exists with `\\?\`; without it, Windows drops that end.
+        let kind: std.path.WinPrefixKind = if has_odd_name(clean) {
+            .Relative
+        } else {
+            std.path.parse_win_prefix(clean).kind
+        }
         if kind is .VerbatimDrive { clean = clean[4..].clone() }
         if kind is .VerbatimUnc { clean = "\\\\${clean[8..].clone()}" }
     }
     if on_windows() && !std.path.win_is_verbatim_path(clean) { clean.replace("\\", "/") } else { clean }
+}
+
+/// Whether a file or folder in this path has a name that ends in a dot or a space.
+priv fn has_odd_name(path: str) -> bool {
+    path.contains(".\\") || path.contains(" \\") || path.ends_with(".") || path.ends_with(" ")
 }
 
 priv fn current_folder() -> str needs { std.sys.Fs } { comparable(std.sys.Fs.resolve(".") ?? ".") }
@@ -180,10 +193,10 @@ priv fn ConfigFinder.full(f: ConfigFinder, path: str) -> str {
     comparable(std.path.join_in(std.path.host_flavor(), f.here, path))
 }
 
-priv fn ConfigFinder.add(mut f: ConfigFinder, mut found: Targets, path: str, repeats: bool) needs { std.sys.Fs } {
+priv fn ConfigFinder.add(mut f: ConfigFinder, mut found: Targets, path: str) needs { std.sys.Fs } {
     let full = f.full(path)
     let config = if f.fixed { 0 } else { f.config_for(mut found, parent_folder(full) ?? "") }
-    if !found.configs[config].ignores(full) && (!repeats || f.taken.insert(identity(path))) {
+    if !found.configs[config].ignores(full) {
         found.files.push(Target { path: path.clone(), config })
     }
 }

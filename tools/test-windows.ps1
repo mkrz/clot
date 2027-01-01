@@ -61,6 +61,13 @@ try {
     Same 'bad config below' (Clot 'bad' @()) '2|clot: sub\clot.blood:1: expected a number from 20 to 400'
     Same 'bad config below: text' (Text 'bad\sub\a.blood') $ugly
 
+    [IO.Directory]::CreateDirectory("\\?\$work\dot.") | Out-Null
+    [IO.File]::WriteAllText("\\?\$work\dot.\clot.blood", "Clot { use_tabs: true }`n")
+    [IO.File]::WriteAllText("\\?\$work\dot.\a.blood", $ugly)
+    Put 'dot\clot.blood' "Clot { indent_width: 2 }`n"
+    Same 'folder whose name ends in a dot' (Clot '.' "\\?\$work\dot.") '0|1 file clotted.'
+    Same 'folder whose name ends in a dot: text' ([IO.File]::ReadAllText("\\?\$work\dot.\a.blood")) $tabs
+
     Put 'ignore\clot.blood' "Clot { ignore: [`"vendor/**`", `"*.gen.blood`"] }`n"
     foreach ($path in 'a.blood', 'vendor\in\b.blood', 'src\c.gen.blood') { Put "ignore\$path" }
     Same 'ignored folder' (Clot 'ignore' '--check') '1|a.blood|1 file still bleeding'
