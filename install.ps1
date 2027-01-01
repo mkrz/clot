@@ -42,7 +42,8 @@
         # Windows can rename a program that is running, but not replace it.
         New-Item -ItemType Directory -Force $dir | Out-Null
         $exe = "$dir\clot.exe"
-        Get-ChildItem $dir -Filter 'clot.exe.old-*' | Remove-Item -ErrorAction SilentlyContinue
+        # What an earlier run couldn't delete, as clot was still running.
+        Get-ChildItem $dir -File | Where-Object Name -match '^clot\.exe\.old-[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$' | Remove-Item -ErrorAction SilentlyContinue
         $old = "$exe.old-$([guid]::NewGuid())"
         $had = Test-Path -LiteralPath $exe -PathType Leaf
         if ($had) { Move-Item -LiteralPath $exe $old }
@@ -64,8 +65,8 @@
         $path = [string]$key.GetValue('Path', '', 'DoNotExpandEnvironmentNames')
         if (-not (& $listed $path)) {
             $key.SetValue('Path', (@($path.TrimEnd(';'), $dir) -ne '' -join ';'), 'ExpandString')
-            # Setting any variable through .NET tells running programs to read the PATH again.
-            [Environment]::SetEnvironmentVariable('CLOT_INSTALL', $null, 'User')
+            # .NET tells running programs to read the PATH again, even to remove a variable nobody has.
+            [Environment]::SetEnvironmentVariable("CLOT_$([guid]::NewGuid())", $null, 'User')
             "added $dir to your PATH; programs that are already open see it after a restart"
         }
         $key.Close()

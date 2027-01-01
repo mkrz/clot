@@ -193,7 +193,7 @@ Any omitted setting keeps its default:
 | `signature_width` | `200` | `20`–`400` columns; a value below `line_width` counts as `line_width` |
 | `indent_width` | `4` | `1`–`8` |
 | `use_tabs` | `false` | `true` or `false` |
-| `line_ending` | `.Lf`, on Windows `.Auto` | `.Lf`, `.Crlf` or `.Auto`, which keeps the line ending of a file's first line |
+| `line_ending` | `.Lf`, on Windows `.Auto` | `.Lf`, `.Crlf` or `.Auto`, which keeps the line ending a file has (its first line break outside strings counts) |
 | `final_newline` | `true` | `true` or `false` |
 | `ignore` | `[]` | List of plain double-quoted glob patterns relative to the config's directory, with `/` between folders on every system, e.g. `["vendor/**", "*.gen.blood"]` |
 

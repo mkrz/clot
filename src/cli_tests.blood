@@ -142,20 +142,52 @@ test "a file that several paths lead to counts once" {
     }
 }
 
+test "links to one file count once and hard links count each" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, std.tasks.PoolTasks, AccessSys } {
+        put("/w/a.blood", "fn  a() {}\n")?
+        std.sys.Fs.link_os(std.path.OsPath.from_str("/w/a.blood"), std.path.OsPath.from_str("/w/b.blood"))?
+        std.sys.Fs.symlink("/w/a.blood", "/w/c.blood")?
+        assert run(["--check", "/w/a.blood", "/w/b.blood", "/w/c.blood"]) == 1
+        assert std.sys.Stdio.Capture.stdout_text()?.ends_with("\n2 files still bleeding\n")
+    }
+}
+
+test "a folder behind a link isn't mixed up with the one beside it" {
+    if std.os.target() is .Windows { return }
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, std.tasks.PoolTasks, AccessSys } {
+        put("/w/x.blood", "fn  a() {}\n")?
+        put("/w/sub/x.blood", "fn a() {}\n")?
+        put("/w/sub/tree/y.blood", "fn a() {}\n")?
+        std.sys.Fs.symlink("sub/tree", "/w/link")?
+        assert run(["--check", "/w/link/../x.blood", "/w/x.blood"]) == 1
+        assert std.sys.Stdio.Capture.stdout_text()? == "/w/x.blood\n1 file still bleeding\n"
+    }
+}
+
+test "a path loses its leading dot and nothing more" {
+    assert without_dot("./a.blood") == "a.blood"
+    assert without_dot(".//w/a.blood") == "w/a.blood"
+    assert without_dot("../a.blood") == "../a.blood"
+    assert without_dot(".a/b.blood") == ".a/b.blood"
+}
+
 test "the part of a path below a folder" {
     assert below("/w", "/w/a/b.blood") is .Some("a/b.blood")
     assert below("/w", "/www/a.blood") is .None
     if !(std.os.target() is .Windows) {
         assert below("/", "/a.blood") is .Some("a.blood")
+        assert below("/w\\", "/w\\/a.blood") is .Some("a.blood")
     } else {
         assert below("C:/w", "c:/W/a/b.blood") is .Some("a/b.blood")
         assert below("C:/", "C:/a.blood") is .Some("a.blood")
         assert below("//server/share", "//server/share/a.blood") is .Some("a.blood")
         assert below("C:/w", "D:/w/a.blood") is .None
+        assert comparable(r"\\?\C:\w\a.blood") == "C:/w/a.blood"
+        assert comparable(r"\\?\UNC\server\share\a.blood") == "//server/share/a.blood"
     }
 }
 
-test "an automatic line ending follows the first line" {
+test "an automatic line ending follows the first line break outside strings" {
     assert Config.parse("Clot { line_ending: .Auto }")?.style == Style { keep_ending: true }
     assert Config.parse("Clot { line_ending: .Lf }")?.style == Style {}
     assert config_problem("Clot { line_ending: .Cr }") == "1: expected `.Lf`, `.Crlf` or `.Auto`"
@@ -163,6 +195,8 @@ test "an automatic line ending follows the first line" {
     assert formatted("fn  a() {}\r\nfn b() {}\n", style)? == "fn a() {}\r\nfn b() {}\r\n"
     assert formatted("fn  a() {}\nfn b() {}\r\n", style)? == "fn a() {}\nfn b() {}\n"
     assert formatted("fn  a() {}", style)? == "fn a() {}\n"
+    let text = "priv const A: str =\r\n    \"\"\"\n    a\n    \"\"\"\nfn  x() {}\n"
+    assert formatted(text, style)?.ends_with("\r\nfn x() {}\r\n")
 }
 
 test "standard input goes to standard output" {

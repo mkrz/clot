@@ -64,6 +64,8 @@ try {
     Same 'ignored folder' (Clot 'ignore' '--check') '1|a.blood|1 file still bleeding'
     Same 'ignored folder, by whole path' (Clot '.' '--check', "$work\ignore") "1|$work\ignore\a.blood|1 file still bleeding"
     Same 'ignored file by name' (Clot 'ignore' '--check', 'vendor\in\b.blood') '2|clot: no Blood files here'
+    Same 'ignored folder, two ways to write a drive' (Clot '.' '--config', "$work\ignore\clot.blood", '--check', "\\?\$work\ignore") "1|\\?\$work\ignore\a.blood|1 file still bleeding"
+    Same 'folder with two separators' (Clot '.' '--check', '.\\ignore') '1|ignore\a.blood|1 file still bleeding'
     Put 'slash\clot.blood' "Clot { ignore: [`"vendor\**`"] }`n"
     Put 'slash\a.blood'
     Same 'pattern with \' (Clot 'slash' '--check') '2|clot: clot.blood:1: expected a pattern in plain quotes with `/` between folders'

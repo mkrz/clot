@@ -173,17 +173,23 @@ priv fn replace_file(path: str, text: [u8]) needs { std.sys.Fs, AccessSys } fail
     std.sys.Fs.close_quiet(std.sys.Fs.open(real, .WriteOnly)?)
     let (draft, fd) = std.sys.AtomicFile.into_parts(std.sys.AtomicFile.create(real, 0o600)?)
     errdefer std.sys.Fs.remove_os(draft) ?? ()
-    {
-        defer std.sys.Fs.close_quiet(move fd)
-        // Before the text, so nobody can read it in the draft who can't read the file.
-        if mode != 0 {
-            copy_access(real, draft.to_str_lossy())?
-        }
-        std.sys.Fs.write_all(fd, text)?
-        // Only real files have permissions; in memory there is nothing to keep.
-        if mode != 0 {
-            std.sys.set_file_mode(fd, mode)?
-        }
-    }
+    let filled = try fill_draft(fd, draft.to_str_lossy(), text, real, mode)
+    // Some file systems only say here that the disk is full.
+    let closed = try std.sys.Fs.close(move fd)
+    filled?
+    closed?
     std.sys.Fs.rename_os(draft, std.path.OsPath.from_str(real))?
+}
+
+/// Writes the text of the draft that will replace `real`, with the same permissions.
+priv fn fill_draft(fd: std.os.Fd, draft: str, text: [u8], real: str, mode: u32) needs { std.sys.Fs, AccessSys } fails { std.sys.IoError } {
+    // Only real files have permissions; in memory there is nothing to keep.
+    if mode != 0 {
+        // Before the text, so nobody can read it in the draft who can't read the file.
+        copy_access(real, draft)?
+    }
+    std.sys.Fs.write_all(fd, text)?
+    if mode != 0 {
+        std.sys.set_file_mode(fd, mode)?
+    }
 }

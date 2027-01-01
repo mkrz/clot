@@ -25,6 +25,8 @@ priv struct ConfigFinder {
     known: Map<str, u64>
     /// Set by `--config`, for all files.
     fixed: bool
+    /// The files taken so far, if several paths may lead to the same one.
+    taken: Set<str> = Set.new()
 }
 
 /// Collects the Blood files under `roots`, sorted by path. Without roots, that's the current folder.
@@ -58,7 +60,7 @@ pub fn find_targets(roots: [str], config_path: str) -> Targets needs { std.sys.F
         if kind.kind is .Dir {
             folders.push(root.clone())
         } else if is_blood(root) {
-            finder.add(mut found, root)
+            finder.add(mut found, root, roots.len() > 1)
         } else {
             found.problems.push("$root: not a Blood file")
         }
@@ -67,14 +69,13 @@ pub fn find_targets(roots: [str], config_path: str) -> Targets needs { std.sys.F
         folders.push(".")
     }
     if !folders.is_empty() {
+        let overlap = folders.len() < roots.len() || folders.len() > 1 && any_inside_another(folders)
         let options = walk.Options.new(folders)
         options.sorted = false
         let w = walk.Walk.new(options)
         while w.next() is .Some(entry) {
             if entry.kind is .File && is_blood(entry.name) {
-                let path = entry.path
-                let dotted = path.starts_with("./") || on_windows() && path.starts_with(".\\")
-                finder.add(mut found, if dotted { path[2..].clone() } else { path })
+                finder.add(mut found, without_dot(entry.path), overlap)
             }
         }
         for path in w.all_errors() {
@@ -82,8 +83,47 @@ pub fn find_targets(roots: [str], config_path: str) -> Targets needs { std.sys.F
         }
     }
     found.files.sort_by { a, b => a.path.cmp(b.path) }
-    if roots.len() > 1 { finder.drop_repeats(mut found) }
     found
+}
+
+/// `path` without a `./` in front.
+priv fn without_dot(path: str) -> str {
+    let flavor = std.path.host_flavor()
+    let bytes: [u8] = path
+    if bytes.len() < 3 || bytes[0] != '.' || !std.path.is_sep_in(flavor, bytes[1]) { return path.clone() }
+    // `.//a` is `a` too, not `/a`.
+    let start: u64 = 2
+    while start < bytes.len() && std.path.is_sep_in(flavor, bytes[start]) {
+        start += 1
+    }
+    path[start..].clone()
+}
+
+/// A text that is the same for every path to one file and differs between files, hard links included,
+/// as writing a file splits them.
+priv fn identity(path: str) -> str needs { std.sys.Fs } {
+    let file = try std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path))
+    if file is .Ok(s) && (s.nlink == 1 || s.kind is .Dir) && s.file_id() is .Some(id) {
+        return "${id.dev} ${id.low} ${id.high}"
+    }
+    let real = comparable(std.sys.Fs.resolve(path) ?? path)
+    if on_windows() { std.text.ascii_lower_str(real) } else { real }
+}
+
+/// Whether one of `folders` is another one or lies in it.
+priv fn any_inside_another(folders: [str]) -> bool needs { std.sys.Fs } {
+    let all: Set<str> = Set.new()
+    for folder in folders {
+        if !all.insert(identity(folder)) { return true }
+    }
+    for folder in folders {
+        let above = parent_folder(comparable(std.sys.Fs.resolve(folder) ?? return true))
+        while above is .Some(path) {
+            if all.contains(identity(path)) { return true }
+            above = parent_folder(path)
+        }
+    }
+    false
 }
 
 priv fn on_windows() -> bool { std.os.target() is .Windows }
@@ -102,6 +142,12 @@ priv fn lacks_folder(path: str) -> bool { on_windows() && std.path.parse_win_pre
 /// reads too, except after `\\?\`, where only `\` counts.
 priv fn comparable(path: str) -> str {
     let clean = std.path.normalize_in(std.path.host_flavor(), path)
+    if on_windows() {
+        // `\\?\C:\a` is `C:\a` and `\\?\UNC\server\share` is `\\server\share`.
+        let kind = std.path.parse_win_prefix(clean).kind
+        if kind is .VerbatimDrive { clean = clean[4..].clone() }
+        if kind is .VerbatimUnc { clean = "\\\\${clean[8..].clone()}" }
+    }
     if on_windows() && !std.path.win_is_verbatim_path(clean) { clean.replace("\\", "/") } else { clean }
 }
 
@@ -119,36 +165,19 @@ pub fn shown(path: str) -> str { if on_windows() { std.path.normalize_in(.Window
 /// The part of `path` below `folder`, if it lies in there. Both are written by `comparable`.
 pub fn below(folder: str, path: str) -> Option<str> {
     if !std.path.is_under_in(std.path.host_flavor(), path, folder) { return .None }
-    let start = folder.len() + if folder.ends_with("/") || folder.ends_with("\\") { 0 } else { 1 }
+    let bytes: [u8] = folder
+    let start = folder.len() + if std.path.is_sep_in(std.path.host_flavor(), bytes[bytes.len() - 1]) { 0 } else { 1 }
     .Some(path[start..].clone())
-}
-
-/// Keeps one entry of each file that several roots lead to, so no two threads write the same one.
-priv fn ConfigFinder.drop_repeats(f: ConfigFinder, mut found: Targets) needs { std.sys.Fs } {
-    let paths: Set<str> = Set.new()
-    let files: Set<(u64, u64, u64)> = Set.new()
-    let kept: Vec<Target> = []
-    for target in found.files {
-        if !paths.insert(f.full(target.path)) { continue }
-        // Other ways to spell a path, such as upper case on Windows or a link, show in the file itself.
-        // A file with hard links counts once per name, as writing it splits them.
-        let file = try std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(target.path))
-        if file is .Ok(s) && s.nlink == 1 && s.file_id() is .Some(id) && !files.insert((id.dev, id.low, id.high)) {
-            continue
-        }
-        kept.push(target.clone())
-    }
-    found.files = move kept
 }
 
 priv fn ConfigFinder.full(f: ConfigFinder, path: str) -> str {
     comparable(std.path.join_in(std.path.host_flavor(), f.here, path))
 }
 
-priv fn ConfigFinder.add(mut f: ConfigFinder, mut found: Targets, path: str) needs { std.sys.Fs } {
+priv fn ConfigFinder.add(mut f: ConfigFinder, mut found: Targets, path: str, repeats: bool) needs { std.sys.Fs } {
     let full = f.full(path)
     let config = if f.fixed { 0 } else { f.config_for(mut found, parent_folder(full) ?? "") }
-    if !found.configs[config].ignores(full) {
+    if !found.configs[config].ignores(full) && (!repeats || f.taken.insert(identity(path))) {
         found.files.push(Target { path: path.clone(), config })
     }
 }
@@ -210,8 +239,10 @@ priv fn read_config(path: str, folder: str) -> Config needs { std.sys.Fs } fails
 
 /// Writes a first config into the current folder and returns its name.
 pub fn write_first_config() -> str needs { std.sys.Fs } fails { ConfigError, std.sys.IoError } {
-    let old = own_config(".")
-    if old != "" { fail ConfigError { reason: "there is a config already: $old" } }
+    for name in CONFIG_NAMES {
+        // Not `own_config`, which takes a config it can't see for none.
+        if std.sys.Fs.exists(name)? { fail ConfigError { reason: "there is a config already: $name" } }
+    }
     let manifest = std.sys.Fs.read_text("package.blood") ?? ""
     let name = CONFIG_NAMES[if manifest != "" && package_reads_its_folder(manifest) { 1 } else { 0 }]
     std.sys.Fs.write_atomic(name, first_config())?
