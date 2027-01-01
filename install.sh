@@ -23,7 +23,6 @@ case "$(uname -s) $(uname -m)" in
         target=linux-x86_64
         grep -qw avx2 /proc/cpuinfo || die "this CPU has no AVX2, which the binary needs; build clot from source instead"
         ;;
-    "Linux aarch64" | "Linux arm64") target=linux-arm64 ;;
     "Darwin arm64") target=macos-arm64 ;;
     *) die "there is no binary for $(uname -sm); build clot from source instead" ;;
 esac
