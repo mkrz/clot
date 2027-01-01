@@ -13,6 +13,8 @@ pub struct Style {
     pub indent_width: u64 = 4
     pub use_tabs: bool = false
     pub crlf: bool = false
+    /// Keep the line ending a file has, whatever `crlf` says. Its first line counts.
+    pub keep_ending: bool = false
     pub final_newline: bool = true
 }
 

@@ -22,9 +22,15 @@ pub fn Formatter.format(mut f: Formatter, mut source: std.bytes.Bytes, style: St
     let n = source.len()
     if n > MAX_SIZE { fail SyntaxError { at: 0, reason: "this file is too large" } }
     if !std.bytes.is_valid_utf8(source.view_of()) { fail SyntaxError { at: 0, reason: "this file is not UTF-8" } }
+    let crlf = if style.keep_ending { first_ending_is_crlf(source.view_of()) } else { style.crlf }
     source.resize(n + PADDING, 0)
     defer source.truncate(n)
-    f.run(source.view_of(), n, style, check_only)?
+    f.run(source.view_of(), n, Style { crlf, ..style }, check_only)?
+}
+
+priv fn first_ending_is_crlf(source: [u8]) -> bool {
+    let at = std.bytes.find_byte(source, 0, source.len(), '\n')
+    at > 0 && at < source.len() && source[at - 1] == '\r'
 }
 
 /// The largest file, in bytes: offsets are 32 bits wide.

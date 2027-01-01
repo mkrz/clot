@@ -13,4 +13,8 @@ Package {
             allow_ffi: true
         },
     ]
+    ffi: Ffi {
+        symbols: ["GetFileSecurityW", "SetFileSecurityW", "GetLastError"]
+        windows: Link { libs: ["advapi32"] }
+    }
 }
