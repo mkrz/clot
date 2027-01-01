@@ -167,7 +167,7 @@ priv fn format_one(mut f: Formatter, mut source: std.bytes.Bytes, path: str, sty
 priv fn replace_file(path: str, text: [u8]) needs { std.sys.Fs, AccessSys } fails { std.sys.IoError } {
     let own = std.sys.Fs.stat(path)?
     let linked = own.kind is .Symlink
-    let real = if linked { std.sys.Fs.resolve(path)? } else { path.clone() }
+    let real = if linked { resolved(path)? } else { path.clone() }
     let mode = (if linked { std.sys.Fs.stat(real)? } else { own }).mode.to_u32()
     // The swap below only needs a writable folder, so ask for the file itself first.
     std.sys.Fs.close_quiet(std.sys.Fs.open(real, .WriteOnly)?)

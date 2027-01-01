@@ -76,6 +76,13 @@ try {
     Same 'one file, six names' (Clot 'names' '--check', 'sub\b.blood', 'sub/b.blood', '.\sub\b.blood', 'SUB\B.blood', "$work\names", '.') '1|sub\b.blood|1 file still bleeding'
     New-Item -ItemType HardLink -Path "$work\names\sub\c.blood" -Target "$work\names\sub\b.blood" | Out-Null
     Same 'hard links are files of their own' (Clot 'names' '--check', 'sub\b.blood', 'sub\c.blood') '1|sub\b.blood|sub\c.blood|2 files still bleeding'
+    New-Item -ItemType SymbolicLink -Path "$work\names\link.blood" -Target 'sub\b.blood' | Out-Null
+    New-Item -ItemType Directory "$work\other\deep" | Out-Null
+    New-Item -ItemType Junction -Path "$work\names\far" -Target "$work\other\deep" | Out-Null
+    Put 'other\link.blood'
+    Same 'a link to a file, by way of a folder that is a link' (Clot 'names' 'far\..\link.blood') '0|1 file clotted.'
+    Same 'a link stays a link' "$((Get-Item "$work\names\link.blood").LinkType) $(Text 'names\sub\b.blood')" "SymbolicLink $spaces"
+    Same 'the file beside the linked folder' (Text 'other\link.blood') $ugly
     Put 'upper\A.BLOOD'
     Same 'upper-case ending' (Clot 'upper' '--check') '1|A.BLOOD|1 file still bleeding'
     Same 'drive without a folder' (Clot 'upper' '--check', 'C:') '2|clot: C:: add a \ after the drive, like C:\src'
