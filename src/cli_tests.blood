@@ -1,0 +1,143 @@
+/// The command line, configs and messages.
+namespace clot
+
+priv fn put(path: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(std.path.parent(path) ?? ".")?
+    std.sys.write_text(path, text)?
+}
+
+priv fn usage(args: [str]) -> str {
+    try {
+        let _ = Options.parse(args)?
+        "fine"
+    } catch { UsageError { reason } => reason }
+}
+
+test "options are read in any order" {
+    let o = Options.parse(["src", "--check", "--threads=3", "--config", "a.blood", "--", "-odd"])?
+    assert o.action is .Check
+    assert o.threads == 3
+    assert o.config == "a.blood"
+    assert o.paths == ["src", "-odd"]
+    let s = Options.parse(["--stdin", "--check"])?
+    assert s.action is .Stdin && s.check_stdin
+}
+
+test "wrong options say what is wrong" {
+    assert usage(["--chek"]).contains("unknown option --chek")
+    assert usage(["--threads", "0"]).contains("from 1 to 512")
+    assert usage(["--config"]).contains("needs a value")
+    assert usage(["--init", "--check"]).contains("--init takes no paths")
+    assert usage(["--init", "src"]).contains("--init takes no paths")
+    assert usage(["--init", "--config", "a.blood"]).contains("no other options")
+    assert usage(["--init", "--threads=2"]).contains("no other options")
+    assert usage(["--config", ""]) == "--config needs a path"
+    assert usage(["--config="]) == "--config needs a path"
+    assert usage(["--stdin", "a.blood"]) == "--stdin takes no paths"
+}
+
+priv fn config_problem(text: str) -> str {
+    try {
+        let _ = Config.parse(text)?
+        "none"
+    } catch { ConfigError { reason } => reason }
+}
+
+test "a config sets what it names and keeps the other defaults" {
+    let c = Config.parse("/// Ours.\nClot {\n    line_width: 100\n    use_tabs: true,\n    line_ending: .Crlf\n    ignore: [\"vendor/**\", \"*.gen.blood\"]\n}\n")?
+    assert c.style == Style { line_width: 100, use_tabs: true, crlf: true }
+    assert c.ignores("vendor/a/b.blood")
+    assert c.ignores("src/x.gen.blood")
+    assert !c.ignores("src/x.blood")
+    assert Config.parse(FIRST_CONFIG)?.style == Style {}
+}
+
+test "a config problem names its line" {
+    assert config_problem("Clot {\n    width: 3\n}").starts_with("2: `width` is no setting")
+    assert config_problem("Clot {\n    line_width: 5\n}") == "2: expected a number from 20 to 400"
+    assert config_problem("Clot { use_tabs: 1 }") == "1: expected `true` or `false`"
+    assert config_problem("Package {}") == "1: expected `Clot {`"
+    assert config_problem("Clot { use_tabs: true indent_width: 2 }").ends_with("a comma or a new line")
+    assert config_problem("Clot { ignore: [r\"a\"] }").contains("plain quotes")
+    assert config_problem("Clot { ignore: [\"\"\"\n    a\n    \"\"\"] }").contains("plain quotes")
+    assert config_problem("Clot {\n    use_tabs: true\n    use_tabs: false\n}") == "3: `use_tabs` is set twice"
+    assert config_problem("Clot {") == "1: this bracket is never closed"
+}
+
+test "a package that reads its own folder needs the dotted name" {
+    assert package_reads_its_folder("Package { name: \"a\" }")
+    assert package_reads_its_folder("Package { name: \"a\", src: \".\" }")
+    assert !package_reads_its_folder("Package { name: \"a\", src: \"src\" }")
+    assert !package_reads_its_folder("Package { name: \"a\", unloaded: [\"clot.blood\"] }")
+}
+
+test "check reports bleeding files plainly and changes nothing" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, std.tasks.PoolTasks } {
+        put("/w/a.blood", "fn  a() {}\n")?
+        put("/w/b.blood", "fn b() {}\n")?
+        assert run(["--check", "/w"]) == 1
+        assert std.sys.Stdio.Capture.stdout_text()? == "/w/a.blood\n1 file still bleeding\n"
+        assert std.sys.Fs.read_text("/w/a.blood")? == "fn  a() {}\n"
+    }
+}
+
+test "formatting writes only what differs and then all is clotted" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, std.tasks.PoolTasks } {
+        put("/w/a.blood", "fn  a() {}\n")?
+        put("/w/b.blood", "fn b() {}\n")?
+        assert run(["/w"]) == 0
+        assert std.sys.Fs.read_text("/w/a.blood")? == "fn a() {}\n"
+        assert run(["--check", "/w"]) == 0
+        assert std.sys.Stdio.Capture.stdout_text()? == "1 file clotted.\nall files clotted.\n"
+    }
+}
+
+test "a broken file is reported, left alone and doesn't stop the others" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, std.tasks.PoolTasks } {
+        put("/w/a.blood", "fn  a() {}\n")?
+        put("/w/bad.blood", "fn  b( {\n")?
+        assert run(["/w"]) == 2
+        assert std.sys.Fs.read_text("/w/a.blood")? == "fn a() {}\n"
+        assert std.sys.Fs.read_text("/w/bad.blood")? == "fn  b( {\n"
+        assert std.sys.Stdio.Capture.stderr_text()? == "/w/bad.blood:1:8: this bracket is never closed\n"
+        assert std.sys.Stdio.Capture.stdout_text()? == "1 file clotted.\n1 file could not be formatted\n"
+    }
+}
+
+test "the nearest config wins and a bad one stops the run" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, std.tasks.PoolTasks } {
+        put("/w/clot.blood", "Clot { indent_width: 2 }\n")?
+        put("/w/a.blood", "fn a() { b(); c() }\n")?
+        put("/w/sub/.clot.blood", "Clot { indent_width: 8 }\n")?
+        put("/w/sub/deep/a.blood", "fn a() { b(); c() }\n")?
+        assert run(["/w"]) == 0
+        assert std.sys.Fs.read_text("/w/a.blood")? == "fn a() {\n  b()\n  c()\n}\n"
+        assert std.sys.Fs.read_text("/w/sub/deep/a.blood")? == "fn a() {\n        b()\n        c()\n}\n"
+        put("/w/sub/.clot.blood", "Clot { indent: 8 }\n")?
+        put("/w/a.blood", "fn  a() {}\n")?
+        assert run(["/w"]) == 2
+        assert std.sys.Fs.read_text("/w/a.blood")? == "fn  a() {}\n"
+    }
+}
+
+test "standard input goes to standard output" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, std.tasks.PoolTasks } {
+        std.sys.Stdio.Capture.feed_text("fn  a( ) {}")
+        assert run(["--stdin"]) == 0
+        assert std.sys.Stdio.Capture.stdout_text()? == "fn a() {}\n"
+    }
+}
+
+test "a terminal gets color and a file count" {
+    let s = Summary {
+        check: true
+        files: 4
+        changed: ["a.blood"]
+        nanoseconds: 2_500_000
+    }
+    let text = s.text(.Lively)
+    assert text.contains("\u{1b}[1;31m1 file still bleeding\u{1b}[0m")
+    assert text.contains("4 files in 2 ms")
+    assert s.exit_code() == 1
+    assert Summary { check: true, files: 2 }.text(.Plain) == "all files clotted.\n"
+}

@@ -1,0 +1,811 @@
+/// The line scanner: a table-driven shortcut for lines that already look right.
+///
+/// Most lines of a formatted file hold one whole statement, argument, field or match arm, spaced
+/// the way `clot` spaces it. For those, one table lookup per token checks the grammar and the
+/// spacing together, and the line is kept as it is. The table knows only the common part of the
+/// grammar: on anything else it gives up, and the parser reads the line from its start instead.
+/// It never accepts a line that the parser would refuse or print differently.
+namespace clot
+
+/// Where the scanner stands in the grammar: a place around the tokens and a phase inside it.
+/// A state is `place * PHASES + phase`.
+priv const PHASES: u64 = 40
+priv const PLACES: u64 = 21
+
+// Places. The first ones are whole lines, the others are inside brackets.
+priv const STATEMENT: u64 = 0
+priv const HEADER: u64 = 1
+priv const HEADER_END: u64 = 2
+priv const ITEM: u64 = 3
+priv const FIELD: u64 = 4
+priv const ARM: u64 = 5
+priv const GUARD: u64 = 6
+priv const DECLARED: u64 = 7
+priv const CALL: u64 = 8
+priv const GROUP: u64 = 9
+priv const LIST: u64 = 10
+priv const INDEX: u64 = 11
+priv const INDEX_END: u64 = 12
+priv const LITERAL: u64 = 13
+priv const UPDATE: u64 = 14
+priv const VARIANT: u64 = 15
+priv const TUPLE: u64 = 16
+priv const FIELDS: u64 = 17
+priv const ANGLES: u64 = 18
+priv const SLICE: u64 = 19
+
+// Phases of an expression: before a value, ...
+priv const OPENED: u64 = 0
+priv const SPACED: u64 = 1
+priv const TIGHTLY: u64 = 2
+priv const RANGED: u64 = 3
+priv const SPACED_ARG: u64 = 4
+priv const COMPARED: u64 = 5
+priv const BEGIN: u64 = 6
+/// ... and after one: a plain path, a path that may be a label, any other value.
+priv const PATH: u64 = 7
+priv const LABEL: u64 = 8
+priv const MEMBER: u64 = 9
+priv const VALUE: u64 = 10
+priv const TYPED: u64 = 11
+priv const LEFT: u64 = 12
+priv const PATH_DOT: u64 = 13
+priv const MEMBER_DOT: u64 = 14
+priv const VARIANT_DOT: u64 = 15
+// Phases of a literal's fields.
+priv const FIELD_FIRST: u64 = 16
+priv const FIELD_NEXT: u64 = 17
+priv const FIELD_NAME: u64 = 18
+// Phases of a pattern.
+priv const P_OPENED: u64 = 19
+priv const P_SPACED: u64 = 20
+priv const P_PATH: u64 = 21
+priv const P_VALUE: u64 = 22
+priv const P_DOT: u64 = 23
+priv const P_MINUS: u64 = 24
+priv const P_FIELD_FIRST: u64 = 25
+priv const P_FIELD_NEXT: u64 = 26
+priv const P_FIELD_NAME: u64 = 27
+priv const P_REST: u64 = 28
+// Phases of a type.
+priv const T_SPACED: u64 = 29
+priv const T_TIGHT: u64 = 30
+priv const T_PATH: u64 = 31
+priv const T_DOT: u64 = 32
+priv const T_DONE: u64 = 33
+// `let` and declared fields.
+priv const LET: u64 = 34
+priv const LET_NAME: u64 = 35
+priv const DECLARE: u64 = 36
+priv const DECLARE_NAME: u64 = 37
+/// After `assert`, whose operand can't be a `return` or `move`.
+priv const ASSERTED: u64 = 38
+/// After `move`, which goes right before the value: `move -x` is no Blood.
+priv const MOVED: u64 = 39
+
+/// A table entry: the next state in the low bits, then these flags. 0 means "not this way".
+priv const NEXT_MASK: u32 = 0x3FF
+priv const WANT_SPACE: u32 = 1 << 10
+priv const PUSH: u32 = 1 << 11
+priv const POP: u32 = 1 << 12
+/// The line's own part ends before this token.
+priv const STOP: u32 = 1 << 13
+priv const KNOWN: u32 = 1 << 14
+/// `<` and `>` as operators: with both in one line, the parser has to look for type arguments.
+priv const LESS: u32 = 1 << 15
+priv const MORE: u32 = 1 << 16
+
+priv const STEPS: [u32; 96600] = build_steps()
+
+/// The state after a bracket that opened in this state closes again: for `(`, `[` and `{` in the
+/// low half, for `<` in the high half.
+priv const RESUMES: [u32; 840] = build_resumes()
+
+priv struct Steps {
+    table: [u32; 96600]
+}
+
+@inline
+priv fn state(place: u64, phase: u64) -> u64 { place * PHASES + phase }
+
+priv fn Steps.set(mut s: Steps, from: u64, kind: Kind, to: u64, flags: u32) {
+    s.table[from * KIND_COUNT + kind.index()] = to.to_u32() | flags | KNOWN
+}
+
+/// Takes an entry back.
+priv fn Steps.forbid(mut s: Steps, from: u64, kind: Kind) { s.table[from * KIND_COUNT + kind.index()] = 0 }
+
+/// Words that can name a value and mean nothing else in the places the table covers.
+priv const NAMES: [Kind; 17] = [
+    Kind.Word,
+    Kind.View,
+    Kind.From,
+    Kind.Type,
+    Kind.Default,
+    Kind.Copy,
+    Kind.Layer,
+    Kind.Service,
+    Kind.Trait,
+    Kind.Impl,
+    Kind.Bundle,
+    Kind.Needs,
+    Kind.Fails,
+    Kind.Pub,
+    Kind.Prop,
+    Kind.Buf,
+    Kind.Linear,
+]
+
+/// Words that can also follow a `.`.
+priv const MEMBERS: [Kind; 15] = [
+    Kind.Test,
+    Kind.Match,
+    Kind.For,
+    Kind.Loop,
+    Kind.All,
+    Kind.Race,
+    Kind.Fail,
+    Kind.Try,
+    Kind.Scope,
+    Kind.Quote,
+    Kind.Is,
+    Kind.In,
+    Kind.As,
+    Kind.Region,
+    Kind.Number,
+]
+
+priv const OPERATORS: [Kind; 14] = [
+    Kind.Coalesce,
+    Kind.OrOr,
+    Kind.AndAnd,
+    Kind.EqEq,
+    Kind.NotEq,
+    Kind.LtEq,
+    Kind.Caret,
+    Kind.Amp,
+    Kind.Shl,
+    Kind.Plus,
+    Kind.Minus,
+    Kind.Star,
+    Kind.Slash,
+    Kind.Percent,
+]
+
+priv const PLAIN_VALUES: [Kind; 7] = [Kind.Number, Kind.Text, Kind.Bytes, Kind.CText, Kind.Char, Kind.True, Kind.False]
+
+/// `kind` starts a value. The space before it depends on the phase.
+priv fn Steps.before_value(mut s: Steps, place: u64, phase: u64, space: u32) {
+    let from = state(place, phase)
+    let labels = phase == SPACED_ARG || (phase == OPENED && place == CALL) || (phase == BEGIN && place == ITEM)
+    for k in NAMES {
+        s.set(from, k, state(place, if labels { LABEL } else { PATH }), space)
+    }
+    for k in PLAIN_VALUES {
+        s.set(from, k, state(place, VALUE), space)
+    }
+    s.set(from, .SelfValue, state(place, VALUE), space)
+    s.set(from, .Dot, state(place, VARIANT_DOT), space)
+    if phase != MOVED {
+        for k in [Kind.Minus, Kind.Bang, Kind.Tilde] {
+            s.set(from, k, state(place, TIGHTLY), space)
+        }
+        if phase != ASSERTED {
+            // Before an argument, `move` is a mark and any value may follow it.
+            let next = if labels { SPACED } else { MOVED }
+            s.set(from, .Move, state(place, next), space)
+        }
+    }
+    if labels {
+        s.set(from, .Mut, state(place, SPACED), space)
+    }
+    s.set(from, .LParen, state(GROUP, OPENED), space | PUSH)
+    s.set(from, .LBracket, state(LIST, OPENED), space | PUSH)
+    // Around a `..` they would take the range as their value.
+    let ranges = place == HEADER || place == HEADER_END || place == INDEX || place == INDEX_END
+    if phase != TIGHTLY && phase != RANGED && !ranges {
+        if phase != ASSERTED {
+            s.set(from, .Return, state(place, LEFT), space)
+            s.set(from, .Break, state(place, LEFT), space)
+        }
+        s.set(from, .Fail, state(place, SPACED), space)
+    }
+}
+
+/// What ends or continues a finished value at `place`.
+priv fn Steps.after_value(mut s: Steps, from: u64, place: u64) {
+    match place {
+        CALL => {
+            s.set(from, .Comma, state(CALL, SPACED_ARG), 0)
+            s.set(from, .RParen, 0, POP)
+        }
+        GROUP | LIST => {
+            s.set(from, .Comma, state(place, SPACED), 0)
+            s.set(from, if place == GROUP { .RParen } else { .RBracket }, 0, POP)
+        }
+        INDEX | INDEX_END => {
+            s.set(from, .RBracket, 0, POP)
+            if place == INDEX {
+                s.set(from, .Range, state(INDEX_END, RANGED), 0)
+            }
+        }
+        LITERAL => {
+            s.set(from, .Comma, state(LITERAL, FIELD_NEXT), 0)
+            s.set(from, .RBrace, 0, POP | WANT_SPACE)
+        }
+        UPDATE => s.set(from, .RBrace, 0, POP | WANT_SPACE)
+        ITEM => s.set(from, .Comma, 0, STOP)
+        HEADER | HEADER_END => {
+            s.set(from, .LBrace, 0, STOP | WANT_SPACE)
+            if place == HEADER {
+                s.set(from, .Range, state(HEADER_END, TIGHTLY), 0)
+            }
+        }
+        GUARD => s.set(from, .FatArrow, state(STATEMENT, SPACED), WANT_SPACE)
+        STATEMENT => {
+            s.set(from, .Assign, state(STATEMENT, SPACED), WANT_SPACE)
+            s.set(from, .OpAssign, state(STATEMENT, SPACED), WANT_SPACE)
+        }
+        _ => {}
+    }
+}
+
+priv fn Steps.operators(mut s: Steps, from: u64, place: u64) {
+    for k in OPERATORS {
+        s.set(from, k, state(place, SPACED), WANT_SPACE)
+    }
+    s.set(from, .Lt, state(place, SPACED), WANT_SPACE | LESS)
+    s.set(from, .Gt, state(place, COMPARED), WANT_SPACE | MORE)
+    s.set(from, .Is, state(place, P_SPACED), WANT_SPACE)
+}
+
+/// Fields, calls and indexes of a value.
+priv fn Steps.postfix(mut s: Steps, place: u64, phase: u64) {
+    let from = state(place, phase)
+    let path = phase == PATH || phase == LABEL
+    s.set(from, .Dot, state(place, if path { PATH_DOT } else { MEMBER_DOT }), 0)
+    s.set(from, .LParen, state(CALL, OPENED), PUSH)
+    if phase != TYPED {
+        s.set(from, .LBracket, state(INDEX, OPENED), PUSH)
+        s.set(from, .Question, state(place, VALUE), 0)
+        s.operators(from, place)
+        s.set(from, .Pipe, state(place, SPACED), WANT_SPACE)
+    }
+    if path || phase == MEMBER {
+        s.set(from, .Lt, state(ANGLES, T_TIGHT), PUSH)
+    }
+    if path {
+        s.set(from, .Text, state(place, VALUE), 0)
+        if place != HEADER && place != HEADER_END {
+            s.set(from, .LBrace, state(LITERAL, FIELD_FIRST), PUSH | WANT_SPACE)
+        }
+    }
+    // After type arguments, only these keep them from being a comparison.
+    if phase != TYPED || place >= CALL && place <= LIST || place >= LITERAL || place == ITEM {
+        s.after_value(from, place)
+    }
+}
+
+/// Everything about expressions at one place.
+priv fn Steps.expression(mut s: Steps, place: u64) {
+    s.before_value(place, OPENED, 0)
+    s.before_value(place, BEGIN, 0)
+    s.before_value(place, SPACED, WANT_SPACE)
+    s.before_value(place, SPACED_ARG, WANT_SPACE)
+    s.before_value(place, COMPARED, WANT_SPACE)
+    s.before_value(place, TIGHTLY, 0)
+    s.before_value(place, RANGED, 0)
+    s.before_value(place, LEFT, WANT_SPACE)
+    s.before_value(place, ASSERTED, WANT_SPACE)
+    s.before_value(place, MOVED, WANT_SPACE)
+    s.set(state(place, COMPARED), .Assign, state(place, SPACED), 0)
+    s.set(state(place, COMPARED), .Gt, state(place, SPACED), 0)
+    s.set(state(place, RANGED), .RBracket, 0, POP)
+    match place {
+        CALL | GROUP => s.set(state(place, OPENED), .RParen, 0, POP)
+        LIST => s.set(state(place, OPENED), .RBracket, 0, POP)
+        INDEX => s.set(state(place, OPENED), .Range, state(INDEX_END, RANGED), 0)
+        _ => {}
+    }
+    for phase in [PATH, LABEL, MEMBER, VALUE, TYPED] {
+        s.postfix(place, phase)
+    }
+    s.set(state(place, LABEL), .Colon, state(place, SPACED), 0)
+    // A bare `return` can only end here; anything else would be its value.
+    if place >= CALL && place <= LIST || place >= LITERAL || place == ITEM {
+        s.after_value(state(place, LEFT), place)
+        // `[return]` would take the bracket for its value.
+        s.forbid(state(place, LEFT), .RBracket)
+    }
+    for (dot, name) in [(PATH_DOT, PATH), (MEMBER_DOT, MEMBER), (VARIANT_DOT, PATH)] {
+        for k in NAMES {
+            s.set(state(place, dot), k, state(place, name), 0)
+        }
+        for k in MEMBERS {
+            s.set(state(place, dot), k, state(place, name), 0)
+        }
+    }
+    s.set(state(place, VARIANT_DOT), .LBrace, state(LITERAL, FIELD_FIRST), PUSH)
+    // A pattern after `is`; an operator leads back out of it.
+    s.pattern(place)
+    for phase in [P_PATH, P_VALUE] {
+        let from = state(place, phase)
+        s.operators(from, place)
+        s.after_value(from, place)
+        // `is 1..2` would be a range pattern, which Blood doesn't have.
+        s.forbid(from, .Range)
+        s.set(from, .Pipe, state(place, P_SPACED), WANT_SPACE)
+        if phase == P_PATH && place != HEADER && place != HEADER_END {
+            s.set(from, .LBrace, state(FIELDS, P_FIELD_FIRST), PUSH | WANT_SPACE)
+        }
+    }
+}
+
+/// Patterns at one place, without what may follow them.
+priv fn Steps.pattern(mut s: Steps, place: u64) {
+    let phases: [(u64, u32); 2] = [(P_OPENED, 0), (P_SPACED, WANT_SPACE)]
+    for (phase, space) in phases {
+        let from = state(place, phase)
+        for k in NAMES {
+            s.set(from, k, state(place, P_PATH), space)
+        }
+        for k in [Kind.Wild, Kind.Number, Kind.Text, Kind.Char, Kind.True, Kind.False] {
+            s.set(from, k, state(place, P_VALUE), space)
+        }
+        s.set(from, .Dot, state(place, P_DOT), space)
+        s.set(from, .Minus, state(place, P_MINUS), space)
+        s.set(from, .LParen, state(TUPLE, P_OPENED), space | PUSH)
+    }
+    s.set(state(place, P_MINUS), .Number, state(place, P_VALUE), 0)
+    for k in NAMES {
+        s.set(state(place, P_DOT), k, state(place, P_PATH), 0)
+    }
+    let path = state(place, P_PATH)
+    s.set(path, .Dot, state(place, P_DOT), 0)
+    s.set(path, .LParen, state(VARIANT, P_OPENED), PUSH)
+}
+
+/// Patterns inside brackets, and at the start of an arm.
+priv fn Steps.pattern_places(mut s: Steps) {
+    for place in [VARIANT, TUPLE, FIELDS, ARM] {
+        s.pattern(place)
+        for phase in [P_PATH, P_VALUE] {
+            let from = state(place, phase)
+            s.set(from, .Pipe, state(place, P_SPACED), WANT_SPACE)
+            match place {
+                VARIANT | TUPLE => {
+                    s.set(from, .Comma, state(place, P_SPACED), 0)
+                    s.set(from, .RParen, 0, POP)
+                }
+                FIELDS => {
+                    s.set(from, .Comma, state(FIELDS, P_FIELD_NEXT), 0)
+                    s.set(from, .RBrace, 0, POP | WANT_SPACE)
+                }
+                _ => {
+                    s.set(from, .FatArrow, state(STATEMENT, SPACED), WANT_SPACE)
+                    s.set(from, .If, state(GUARD, SPACED), WANT_SPACE)
+                }
+            }
+            if phase == P_PATH {
+                s.set(from, .LBrace, state(FIELDS, P_FIELD_FIRST), PUSH | WANT_SPACE)
+            }
+        }
+    }
+    for phase in [P_FIELD_FIRST, P_FIELD_NEXT] {
+        for k in NAMES {
+            s.set(state(FIELDS, phase), k, state(FIELDS, P_FIELD_NAME), WANT_SPACE)
+        }
+        s.set(state(FIELDS, phase), .Range, state(FIELDS, P_REST), WANT_SPACE)
+    }
+    let name = state(FIELDS, P_FIELD_NAME)
+    s.set(name, .Colon, state(FIELDS, P_SPACED), 0)
+    s.set(name, .Comma, state(FIELDS, P_FIELD_NEXT), 0)
+    s.set(name, .RBrace, 0, POP | WANT_SPACE)
+    s.set(state(FIELDS, P_REST), .RBrace, 0, POP | WANT_SPACE)
+}
+
+/// Types at one place, without what may follow them.
+priv fn Steps.type_at(mut s: Steps, place: u64) {
+    let phases: [(u64, u32); 2] = [(T_SPACED, WANT_SPACE), (T_TIGHT, 0)]
+    for (phase, space) in phases {
+        s.set(state(place, phase), .Word, state(place, T_PATH), space)
+        s.set(state(place, phase), .LBracket, state(SLICE, T_TIGHT), space | PUSH)
+    }
+    s.set(state(place, T_PATH), .Dot, state(place, T_DOT), 0)
+    s.set(state(place, T_PATH), .Lt, state(ANGLES, T_TIGHT), PUSH)
+    s.set(state(place, T_DOT), .Word, state(place, T_PATH), 0)
+}
+
+priv fn build_steps() -> [u32; 96600] {
+    let s = Steps { table: [0; 96600] }
+    for place in [
+        STATEMENT, HEADER, HEADER_END, ITEM, FIELD, GUARD, CALL, GROUP, LIST, INDEX, INDEX_END,
+        LITERAL, UPDATE,
+    ] {
+        s.expression(place)
+    }
+    s.pattern_places()
+    // The fields of a literal, inside its braces or on lines of their own.
+    for (place, phase) in [(LITERAL, FIELD_FIRST), (LITERAL, FIELD_NEXT), (FIELD, FIELD_NEXT)] {
+        for k in NAMES {
+            s.set(state(place, phase), k, state(place, FIELD_NAME), WANT_SPACE)
+        }
+    }
+    s.set(state(LITERAL, FIELD_FIRST), .RBrace, 0, POP)
+    s.set(state(LITERAL, FIELD_FIRST), .Range, state(UPDATE, TIGHTLY), WANT_SPACE)
+    s.set(state(LITERAL, FIELD_NEXT), .Range, state(UPDATE, TIGHTLY), WANT_SPACE)
+    s.set(state(LITERAL, FIELD_NAME), .Colon, state(LITERAL, SPACED), 0)
+    s.set(state(FIELD, FIELD_NAME), .Colon, state(FIELD, SPACED), 0)
+    s.set(state(LITERAL, FIELD_NAME), .Comma, state(LITERAL, FIELD_NEXT), 0)
+    s.set(state(LITERAL, FIELD_NAME), .RBrace, 0, POP | WANT_SPACE)
+    // An arm's body may open here.
+    s.set(state(STATEMENT, SPACED), .LBrace, 0, STOP | WANT_SPACE)
+    // Statements.
+    s.set(state(STATEMENT, BEGIN), .Let, state(STATEMENT, LET), 0)
+    s.set(state(STATEMENT, BEGIN), .Assert, state(STATEMENT, ASSERTED), 0)
+    s.set(state(STATEMENT, LET), .Word, state(STATEMENT, LET_NAME), WANT_SPACE)
+    s.set(state(STATEMENT, LET_NAME), .Assign, state(STATEMENT, SPACED), WANT_SPACE)
+    s.set(state(STATEMENT, LET_NAME), .Colon, state(STATEMENT, T_SPACED), 0)
+    // Declared fields.
+    let declare = state(DECLARED, DECLARE)
+    let marked = state(DECLARED, LET)
+    s.set(declare, .Pub, marked, WANT_SPACE)
+    s.set(declare, .Priv, marked, WANT_SPACE)
+    for from in [declare, marked] {
+        s.set(from, .Word, state(DECLARED, DECLARE_NAME), WANT_SPACE)
+    }
+    s.set(state(DECLARED, DECLARE_NAME), .Colon, state(DECLARED, T_SPACED), 0)
+    // Types.
+    for place in [STATEMENT, DECLARED, ANGLES, SLICE] {
+        s.type_at(place)
+        for phase in [T_PATH, T_DONE] {
+            let from = state(place, phase)
+            match place {
+                STATEMENT => s.set(from, .Assign, state(STATEMENT, SPACED), WANT_SPACE)
+                DECLARED => s.set(from, .Assign, state(FIELD, SPACED), WANT_SPACE)
+                ANGLES => {
+                    s.set(from, .Comma, state(ANGLES, T_SPACED), 0)
+                    s.set(from, .Gt, 0, POP)
+                }
+                _ => s.set(from, .RBracket, 0, POP)
+            }
+        }
+    }
+    s.table
+}
+
+priv fn build_resumes() -> [u32; 840] {
+    let table: [u32; 840] = [0; 840]
+    for place in 0..PLACES {
+        for phase in 0..PHASES {
+            let (closed, typed) = if phase >= T_SPACED && phase <= T_DONE {
+                (T_DONE, T_DONE)
+            } else if phase >= P_OPENED && phase <= P_REST {
+                (P_VALUE, P_VALUE)
+            } else {
+                (VALUE, TYPED)
+            }
+            table[state(place, phase)] = (state(place, closed) | state(place, typed) << 16).to_u32()
+        }
+    }
+    table
+}
+
+/// How a scanned line ended.
+@derive(Copy, Eq)
+pub enum LineEnd {
+    /// Not a line for the scanner; nothing was taken.
+    Unknown
+    /// The next token starts a new line.
+    Line
+    /// A comma, then a new line.
+    Comma
+    /// A `{` that opens a body on the next lines.
+    Brace
+}
+
+/// What the parser is about to read, where it asks the scanner to take the line.
+@derive(Copy, Eq)
+pub enum LineStart {
+    Statement
+    /// The value between `if` and the body's `{`.
+    Header
+    /// An argument of a call, whose shape matters for the call's own layout.
+    Argument
+    ListItem
+    /// `name: value` in a literal.
+    Field
+    /// `pattern => value` or `pattern => {`.
+    Arm
+    /// `name: Type` in a struct.
+    Declared
+}
+
+@inline(always)
+priv fn start_state(start: LineStart) -> u64 {
+    match start {
+        .Statement => STATEMENT * PHASES + BEGIN
+        .Header => HEADER * PHASES + BEGIN
+        .Argument => ITEM * PHASES + BEGIN
+        .ListItem => ITEM * PHASES + OPENED
+        .Field => FIELD * PHASES + FIELD_NEXT
+        .Arm => ARM * PHASES + P_OPENED
+        .Declared => DECLARED * PHASES + DECLARE
+    }
+}
+
+priv const MAX_SCAN_DEPTH: u64 = 12
+
+/// Tries to take the rest of the line and keep it as it is.
+@overflow(wrap)
+pub fn Parser.scan(mut p: Parser, start: LineStart) -> LineEnd {
+    if !p.scans { return .Unknown }
+    let tokens = p.tokens.view_of()
+    let first = p.pos
+    if tokens[first].flags & ODD != 0 { return .Unknown }
+    // The first token's own gap is settled by whoever starts the line.
+    let at = start_state(start)
+    let step = STEPS[at * KIND_COUNT + tokens[first].kind.index()]
+    if step == 0 { return .Unknown }
+    let stack: [u32; 12] = [0; 12]
+    let depth: u64 = 0
+    let seen: u32 = 0
+    let i = first
+    loop {
+        if step & (PUSH | POP | STOP) != 0 {
+            if step & PUSH != 0 {
+                if depth == MAX_SCAN_DEPTH { return .Unknown }
+                if tokens[i].kind is .Lt {
+                    if i > first + 1 && names_variant(tokens, i - 1) { return .Unknown }
+                    stack[depth] = RESUMES[at] >> 16
+                } else {
+                    stack[depth] = RESUMES[at] & 0xFFFF
+                }
+                depth += 1
+                at = (step & NEXT_MASK).to_u64()
+            } else if step & POP != 0 {
+                if depth == 0 { return .Unknown }
+                depth -= 1
+                at = stack[depth].to_u64()
+            } else {
+                break
+            }
+        } else {
+            at = (step & NEXT_MASK).to_u64()
+        }
+        seen |= step
+        i += 1
+        let t = tokens[i]
+        step = STEPS[at * KIND_COUNT + t.kind.index()]
+        if t.gap.to_u32() != (step >> 10) & 1 || t.flags & (HAS_COMMENT | ODD) != 0 || step == 0 { break }
+    }
+    if depth != 0 || i == first || seen & (LESS | MORE) == LESS | MORE { return .Unknown }
+    if seen & LESS != 0 && p.less_joins(i) { return .Unknown }
+    p.accept_line(first, i, at, start, step & STOP != 0)
+}
+
+/// Whether the lines from `end` on could be the rest of type arguments that the last `<` before them
+/// opens. Then the parser has to read them.
+@inline(never)
+@overflow(wrap)
+priv fn Parser.less_joins(mut p: Parser, end: u64) -> bool {
+    let i = end - 1
+    // Type arguments have no space before their `<`.
+    while !(p.tokens[i].kind is .Lt) || p.tokens[i].touches() {
+        i -= 1
+    }
+    p.note_risk(i)
+    may_take_type_args(p.tokens, i, p.quotes > 0) && joined_types(p.tokens, p.pairs, i + 1) != 0
+}
+
+/// The index of the `>` behind types that start at `at`, with a comma, `;` or line break between
+/// them, or 0 if there is none or an operand follows it.
+@overflow(wrap)
+priv fn joined_types(tokens: [Token], pairs: [u32], at: u64) -> u64 {
+    let i = at
+    loop {
+        if tokens[i].kind is .Gt { return closing(tokens, i) }
+        if tokens[i].kind is .Dot && i > at {
+            // Without the separator, `b` and `.A` are one path. Nothing but a name starts one.
+            let named = tokens[i - 1].kind is .Semi | .Comma && tokens[i - 2].kind.is_member()
+            i += 1
+            if !named || !tokens[i].kind.is_member() { return 0 }
+        }
+        i = skip_type(tokens, pairs, i, 0, true)
+        if i == 0 { return 0 }
+        let t = tokens[i]
+        if t.kind is .Gt { return closing(tokens, i) }
+        if t.kind is .Semi | .Comma {
+            i += 1
+        } else if !starts_item(tokens, i, true) {
+            return 0
+        }
+    }
+}
+
+/// Whether the token at `at`, right behind a type, starts the next one on a line of its own. Among
+/// `values`, an operator goes on with the one before it. Only an `is` may still look like a type there, if
+/// clot puts it on a new line and its pattern starts with a `.` or stands behind a comment.
+@overflow(wrap)
+priv fn starts_item(tokens: [Token], at: u64, values: bool) -> bool {
+    let next = tokens[at + 1]
+    if values && tokens[at].kind is .Is && !(tokens[at - 1].kind is .Assert) {
+        return next.kind is .Dot || next.flags & HAS_COMMENT != 0
+    }
+    starts_line(tokens[at]) && !(values && (tokens[at].kind is .OrOr || tokens[at].kind is .Pipe && !next.touches()))
+}
+
+/// `at` if the `>` there could close type arguments once its right side stands behind it, else 0.
+@inline(always)
+@overflow(wrap)
+priv fn closing(tokens: [Token], at: u64) -> u64 {
+    let next = tokens[at + 1]
+    if follows_type_args(next.kind) || next.flags & HAS_COMMENT != 0 { at } else { 0 }
+}
+
+/// Whether the name at `at` belongs to a `.Name`, which takes no type arguments.
+@inline(always)
+@overflow(wrap)
+priv fn names_variant(tokens: [Token], at: u64) -> bool {
+    tokens[at - 1].kind is .Dot && (at < 2 || !tokens[at - 1].touches() || !follows_value(tokens[at - 2].kind))
+}
+
+/// Whether a line may end in this state.
+@inline(always)
+priv fn may_end(at: u64) -> bool {
+    let place = at / PHASES
+    match at % PHASES {
+        PATH | LABEL | MEMBER | VALUE | TYPED | LEFT | P_PATH | P_VALUE => {
+            place == STATEMENT || place == ITEM || place == FIELD
+        }
+        FIELD_NAME => place == FIELD
+        T_PATH | T_DONE => place == DECLARED
+        _ => false
+    }
+}
+
+/// Takes the tokens `first..end` if the line really ends there and fits.
+@overflow(wrap)
+pub fn Parser.accept_line(mut p: Parser, first: u64, end: u64, at: u64, start: LineStart, stopped: bool) -> LineEnd {
+    let next = p.tokens[end]
+    let found: LineEnd = .Line
+    let tail: u64 = 0
+    if stopped && next.gap <= GAP_BLANKS && next.flags & HAS_COMMENT == 0 {
+        let after = p.tokens[end + 1]
+        if !starts_line(after) || after.flags & HAS_COMMENT != 0 || after.kind is .RBrace { return .Unknown }
+        if next.kind is .Comma {
+            found = .Comma
+            tail = 1
+        } else {
+            // The brace has to open a body, and nothing may be attached to that body.
+            let after_body = p.pairs[end].to_u64() + 1
+            let behind = p.tokens[after_body]
+            let opens_body = match start {
+                .Header => !(behind.kind is .AndAnd | .OrOr | .Is | .Pipe | .LBrace)
+                // Behind an operator the brace is a value, which may move to the next line.
+                .Arm => p.tokens[end - 1].kind is .FatArrow
+                    && (behind.kind is .Comma || starts_line(behind) && !continues_line(p.tokens, after_body))
+                    && !names_closure(p.tokens, end + 1)
+                _ => false
+            }
+            if !opens_body { return .Unknown }
+            found = .Brace
+            tail = 2
+        }
+    } else if !starts_line(next)
+        || !may_end(at)
+        || continues_line(p.tokens, end)
+        || next.kind is .Dot && start is .Declared | .Field
+    {
+        return .Unknown
+    }
+    if start is .Argument {
+        let shape = line_shape(p.tokens, p.pairs, first, end)
+        let last = next.kind is .RParen || (found is .Comma && p.tokens[end + 1].kind is .RParen)
+        if (last && !(shape is .Open)) || (!last && found is .Line) { return .Unknown }
+        p.line_shape = shape
+    } else if start is .ListItem && found is .Line && !(next.kind is .RBracket) {
+        return .Unknown
+    }
+    if start is .Argument | .ListItem {
+        // The last one gets its comma even if the source has none.
+        tail = 1
+    }
+    let lo = p.tokens[first].lo
+    let width = (p.tokens[end - 1].hi - lo).to_u64()
+    if p.source_column(first) + width + tail > p.line_width { return .Unknown }
+    p.flush_gap()
+    p.gap_counted = false
+    p.width += width
+    p.ops.push(OP_KEEP | tail << KEEP_TAIL_SHIFT | (end - first) << KEEP_TOKENS_SHIFT)
+    p.pos = end
+    found
+}
+
+/// Whether the first tokens of a body are a closure's parameters.
+priv fn names_closure(tokens: [Token], at: u64) -> bool {
+    let next = tokens[at + 1].kind
+    tokens[at].kind is .FatArrow | .LParen | .Mut | .Move || next is .FatArrow | .Comma | .Colon
+}
+
+/// The shape of the argument `tokens[first..end]`, as the parser would find it.
+@overflow(wrap)
+priv fn line_shape(tokens: [Token], pairs: [u32], first: u64, end: u64) -> Shape {
+    let shape: Shape = .Open
+    let i = first
+    while i < end {
+        let t = tokens[i]
+        let k = t.kind
+        if k is .LParen | .LBracket | .LBrace {
+            let attached = i > first && t.touches() && follows_value(tokens[i - 1].kind)
+            shape = if k is .LParen && attached {
+                .Call
+            } else if k is .LBracket && attached {
+                .Open
+            } else {
+                .Body
+            }
+            i = pairs[i].to_u64() + 1
+            continue
+        }
+        if k is .Lt && t.touches() {
+            // Type arguments, as an operator has spaces around it. Their brackets aren't the value's.
+            let open: u64 = 1
+            while open > 0 && i + 1 < end {
+                i += 1
+                if tokens[i].kind is .Lt {
+                    open += 1
+                } else if tokens[i].kind is .Gt {
+                    open -= 1
+                }
+            }
+            i += 1
+            continue
+        }
+        if i > first && tokens[i - 1].kind is .Dot {
+            // Behind a dot every word is a name.
+            i += 1
+            continue
+        }
+        if k is .Is | .Fail | .Return | .Break
+            || i > first && operator_level(k) > 0 && !t.touches() && !(k is .Minus && tokens[i + 1].touches())
+        {
+            return .Open
+        }
+        i += 1
+    }
+    shape
+}
+
+@inline(always)
+priv fn follows_value(k: Kind) -> bool {
+    k.is_member() || k is .RParen | .RBracket | .RBrace | .Question | .Gt | .Text | .Bytes | .CText | .Char
+}
+
+/// Whether the token at `at`, on a new line, could still belong to the line before it.
+@inline(always)
+@overflow(wrap)
+priv fn continues_line(tokens: [Token], at: u64) -> bool {
+    let next = tokens[at]
+    if next.kind is .Dot { return !tokens[at + 1].names_variant() }
+    (next.kind >= .Comma && next.kind <= .Coalesce)
+        || next.kind is .LBrace | .LParen | .LBracket | .Is | .As | .Else | .Catch
+        || next.kind is .Fails | .From | .Needs | .Where
+}
+
+/// The column of the token at `at` in the source.
+@inline(always)
+@overflow(wrap)
+pub fn Parser.source_column(p: Parser, at: u64) -> u64 {
+    let i = at
+    while i > 0 && p.tokens[i].gap <= GAP_BLANKS {
+        i -= 1
+    }
+    let start = p.tokens[i]
+    let inside = (p.tokens[at].lo - start.lo).to_u64()
+    if i == 0 || start.flags & HAS_COMMENT != 0 {
+        // After a comment the indent isn't known here; the nesting is a good guess.
+        return inside + p.nesting * 4
+    }
+    inside + (start.lo - p.tokens[i - 1].hi).to_u64() - line_breaks(start.gap)
+}

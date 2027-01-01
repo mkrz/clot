@@ -1,0 +1,173 @@
+/// The scanner may only accept what the full parser accepts and leaves as it is. These tests walk
+/// at random through the scanner's own table and write down the lines it knows.
+namespace clot
+
+/// One text for each kind that the table uses.
+priv fn sample(kind: Kind) -> str {
+    match kind {
+        .Word => "name"
+        .Number => "12"
+        .Text => "\"text\""
+        .Bytes => "b\"raw\""
+        .CText => "c\"raw\""
+        .Char => "'c'"
+        .LParen => "("
+        .RParen => ")"
+        .LBracket => "["
+        .RBracket => "]"
+        .LBrace => "{"
+        .RBrace => "}"
+        .Comma => ","
+        .Colon => ":"
+        .Dot => "."
+        .Question => "?"
+        .Assign => "="
+        .OpAssign => "+="
+        .Range => ".."
+        .FatArrow => "=>"
+        .Lt => "<"
+        .Gt => ">"
+        .Plus => "+"
+        .Minus => "-"
+        .Star => "*"
+        .Slash => "/"
+        .Percent => "%"
+        .Amp => "&"
+        .Pipe => "|"
+        .Caret => "^"
+        .Bang => "!"
+        .Tilde => "~"
+        .EqEq => "=="
+        .NotEq => "!="
+        .LtEq => "<="
+        .Shl => "<<"
+        .AndAnd => "&&"
+        .OrOr => "||"
+        .Coalesce => "??"
+        .Wild => "_"
+        .SelfValue => "self"
+        .Buf => "buf"
+        _ => {
+            for (text, known) in WORDS {
+                if known == kind { return text.clone() }
+            }
+            ""
+        }
+    }
+}
+
+/// Every kind once, found through the lexer's own tables.
+priv fn all_kinds() -> Vec<Kind> {
+    let kinds: Vec<Kind> = [
+        .Word, .Number, .Text, .Bytes, .CText, .Char, .LParen, .RParen, .LBracket, .RBracket, .LBrace, .RBrace, .Comma,
+        .Colon, .Dot, .Question, .Assign, .OpAssign, .Range, .FatArrow, .Lt, .Gt, .Plus, .Minus, .Star, .Slash,
+        .Percent, .Amp, .Pipe, .Caret, .Bang, .Tilde, .EqEq, .NotEq, .LtEq, .Shl, .AndAnd, .OrOr, .Coalesce,
+    ]
+    for (_, kind) in WORDS {
+        kinds.push(kind)
+    }
+    kinds
+}
+
+/// A small generator, so a failing seed can be run again.
+@overflow(wrap)
+priv fn draw(mut seed: u64, below: u64) -> u64 {
+    seed = seed * 6364136223846793005 + 1442695040888963407
+    (seed >> 33) % below
+}
+
+/// Writes a random line that the table accepts, or `""` when the walk got stuck. The tables come in
+/// as views: a debug build copies a constant each time an index reads from it.
+priv fn random_line(mut seed: u64, start: LineStart, kinds: [Kind], steps: [u32], resumes: [u32]) -> str {
+    let line: str = ""
+    let at = start_state(start)
+    let stack: Vec<u32> = []
+    for count in 0..14 {
+        let choices: Vec<Kind> = []
+        for k in kinds {
+            let step = steps[at * KIND_COUNT + k.index()]
+            let closes_soon = count > 6 && stack.len() > 0
+            if step != 0 && (!closes_soon || step & POP != 0 || draw(mut seed, 4) == 0) {
+                choices.push(k)
+            }
+        }
+        if choices.is_empty() { return "" }
+        let kind = choices[draw(mut seed, choices.len())]
+        let step = steps[at * KIND_COUNT + kind.index()]
+        if step & STOP != 0 { break }
+        if step & WANT_SPACE != 0 && count > 0 {
+            line.push(" ")
+        }
+        line.push(sample(kind))
+        if step & PUSH != 0 {
+            stack.push(if kind is .Lt { resumes[at] >> 16 } else { resumes[at] & 0xFFFF })
+        }
+        at = if step & POP != 0 { (stack.pop() ?? 0).to_u64() } else { (step & NEXT_MASK).to_u64() }
+        if stack.is_empty() && count > 2 && draw(mut seed, 3) == 0 { break }
+    }
+    if stack.is_empty() {
+        line
+    } else {
+        ""
+    }
+}
+
+/// Puts a line where the parser reads it as `start` says.
+priv fn around(start: LineStart, line: str) -> str {
+    match start {
+        .Statement => "fn f() {\n    $line\n    done\n}\n"
+        .Header => "fn f() {\n    if $line {\n        done\n    }\n}\n"
+        .Argument => "fn f() {\n    call(\n        $line,\n        done {\n            a\n        },\n        done,\n    )\n}\n"
+        .ListItem => "fn f() {\n    [\n        $line,\n        done {\n            a\n        },\n    ]\n}\n"
+        .Field => "fn f() {\n    Done {\n        $line\n        done\n    }\n}\n"
+        .Arm => "fn f() {\n    match done {\n        $line\n        _ => done\n    }\n}\n"
+        .Declared => "struct S {\n    $line\n    done: u64\n}\n"
+    }
+}
+
+/// The result for `text`, or that there is none.
+priv fn outcome(mut f: Formatter, text: str) -> str {
+    let source = std.bytes.Bytes.new()
+    source.push_str(text)
+    try {
+        if f.format(mut source, Style {}, false)? {
+            std.text.from_utf8_lossy(f.result())
+        } else {
+            text.clone()
+        }
+    } catch { SyntaxError { .. } => "refused" }
+}
+
+test "the parser agrees with every line the scanner knows" {
+    let kinds = all_kinds()
+    let scanning = Formatter.new()
+    let parsing = Formatter.new()
+    parsing.without_scanner()
+    let seed: u64 = 7
+    let compared: u64 = 0
+    let accepted: u64 = 0
+    for start in [
+        LineStart.Statement,
+        LineStart.Header,
+        LineStart.Argument,
+        LineStart.ListItem,
+        LineStart.Field,
+        LineStart.Arm,
+        LineStart.Declared,
+    ] {
+        for _ in 0..2000 {
+            let line = random_line(mut seed, start, kinds, STEPS, RESUMES)
+            if line == "" { continue }
+            let text = around(start, line)
+            let fast = outcome(mut scanning, text)
+            assert fast == outcome(mut parsing, text)
+            compared += 1
+            if fast != "refused" {
+                accepted += 1
+            }
+        }
+    }
+    // The walks have to reach real lines, or the test proves nothing.
+    assert compared > 3000
+    assert accepted > 1500
+}

@@ -1,0 +1,439 @@
+/// Patterns in `match`, `catch`, `let`, `for` and `is`.
+namespace clot
+
+/// One pattern or `A | B`. Without `braces`, a `{` after a variant may already be the body.
+pub fn Parser.pattern(mut p: Parser, braces: bool) fails { SyntaxError } {
+    p.enter()?
+    p.flush_gap()
+    let g = Group {
+        op: p.slot()
+        width: p.width
+        breaks: p.breaks
+        odd_lines: p.odd_lines.len()
+    }
+    p.path_pattern(braces)?
+    let alternative = if p.kind() is .Pipe { p.width } else { 0 }
+    if alternative != 0 {
+        p.ops.push(OP_SHIFT | INDENT)
+        let last: u64 = 0
+        while p.kind() is .Pipe {
+            last = p.ops.len()
+            let width = p.width
+            p.gap = FILL
+            p.take_then_space()
+            p.path_pattern(braces)?
+            p.set_fill(last, width)
+        }
+        p.close_with(g, DEDENT, 0, 0)
+        p.closed.push(Closed { op: last, width: p.width })
+    }
+    p.alternative = alternative
+    p.leave()
+}
+
+priv fn Parser.path_pattern(mut p: Parser, braces: bool) fails { SyntaxError } {
+    match p.kind() {
+        .Wild | .Text | .True | .False => {
+            p.take()
+            return
+        }
+        .Number | .Char => {
+            p.take()
+            return p.refuse_range()?
+        }
+        .Minus => {
+            p.take()
+            p.expect(.Number, "a number after `-`")?
+            return p.refuse_range()?
+        }
+        .LParen => {
+            p.tuple_pattern(true)?
+            return
+        }
+        .Dollar => {
+            p.splice()?
+            if p.kind() is .Dot && p.tokens[p.pos].touches() {
+                p.take()
+                if p.kind() is .Dollar {
+                    p.splice()?
+                } else {
+                    p.member()?
+                }
+            }
+        }
+        .Dot => {
+            p.take()
+            p.member()?
+            p.pattern_path_end()?
+        }
+        .SelfType => {
+            p.take()
+            p.pattern_path_end()?
+        }
+        _ => {
+            p.name()?
+            p.pattern_path_end()?
+        }
+    }
+    if p.kind() is .LBrace && (braces || p.fields_follow()) {
+        if !braces && p.kind_at(1) is .RBrace {
+            // Nothing can break inside `{}`, so it may go below a long name.
+            let op = p.ops.len()
+            let width = p.width
+            p.gap = FILL
+            p.pattern_fields()?
+            p.set_fill(op, width)
+            p.closed.push(Closed { op, width: p.width })
+        } else {
+            p.gap = SPACE
+            p.pattern_fields()?
+        }
+    } else if p.kind() is .LParen && !p.on_new_line() {
+        p.tuple_pattern(false)?
+    }
+}
+
+/// A `..` after a number would make a range pattern, even on the next line. Blood has none.
+@inline(always)
+pub fn Parser.refuse_range(p: Parser) fails { SyntaxError } {
+    if p.kind() is .Range | .RangeEq {
+        fail p.wrong("Blood has no range patterns; use a guard, or a comma before `..`")
+    }
+}
+
+@inline(always)
+pub fn Parser.member(mut p: Parser) fails { SyntaxError } {
+    if !p.kind().is_member() { fail p.expected("a name after `.`") }
+    p.take()
+}
+
+/// A pattern's path goes on only at a `.` that touches it.
+pub fn Parser.pattern_path_end(mut p: Parser) fails { SyntaxError } {
+    while p.kind() is .Dot && p.tokens[p.pos].touches() {
+        p.take()
+        p.member()?
+    }
+}
+
+/// `(a, b)`. In a bare tuple, a comma after a lone pattern means something; after a variant it
+/// doesn't.
+@overflow(wrap)
+pub fn Parser.tuple_pattern(mut p: Parser, bare: bool) fails { SyntaxError } {
+    p.take()
+    if p.kind() is .RParen {
+        p.take()
+        return
+    }
+    let g = p.open()
+    p.ops.push(OP_SHIFT | INDENT)
+    p.gap = SOFT
+    let count: u64 = 0
+    while !(p.kind() is .RParen) {
+        p.pattern(true)?
+        count += 1
+        if count == 1 && p.kind() is .RParen { break }
+        p.item_end(.RParen, bare && count == 1)?
+    }
+    p.ops.push(OP_SHIFT | DEDENT)
+    p.gap_before_close(SOFT)
+    p.take()
+    p.close_with(g, 0, 0, 0)
+}
+
+/// After an item in `(...)` or `[...]`: the comma and the gap to the next item. `lone_comma` says
+/// that a comma after the only item means something, as in `(a,)`.
+@inline(always)
+pub fn Parser.item_end(mut p: Parser, close: Kind, lone_comma: bool) fails { SyntaxError } {
+    let at_comma = p.kind() is .Comma
+    if p.kind() == close || (at_comma && p.kind_at(1) == close) {
+        // `[return]` would take the bracket for its value.
+        let bare = close is .RBracket && p.tokens[p.pos - 1].kind is .Return | .Break
+        // Between `a < b` and `c > (d)`, `[x,]` is a list but `[x]` a type.
+        let list = close is .RBracket && at_comma && p.pos < p.less_end
+        p.comma(if lone_comma || bare || list { ALWAYS } else { COMMA_BROKEN })
+        return
+    }
+    if !at_comma && !p.on_new_line() { fail p.expected("`,`") }
+    p.comma(ALWAYS)
+    p.gap = SOFT_ITEM
+}
+
+/// Whether the braces before the cursor keep their commas. Only they do, not what is inside them.
+@inline(always)
+pub fn Parser.keeps_commas(mut p: Parser) -> bool {
+    let stays = p.pos < p.names_end
+    p.names_end = 0
+    stays
+}
+
+/// After an item in `{...}`: a broken list separates its items with line breaks alone, unless its
+/// commas have to stay.
+@inline(always)
+@overflow(wrap)
+pub fn Parser.field_end(mut p: Parser, stays: bool) fails { SyntaxError } {
+    let at_comma = p.kind() is .Comma
+    let next = if at_comma { p.pos + 1 } else { p.pos }
+    if p.tokens[next].kind is .RBrace {
+        p.comma(if stays && p.tokens[p.pos - 2].kind is .LBrace { ALWAYS } else { 0 })
+        return
+    }
+    if !at_comma && !p.on_new_line() { fail p.expected("`,` or a new line") }
+    p.field_gap(stays || p.goes_on(next))
+}
+
+/// Between two items in `{...}`, with a comma in a broken list too if it `stays`.
+@inline(always)
+pub fn Parser.field_gap(mut p: Parser, stays: bool) {
+    if stays {
+        p.comma(ALWAYS)
+    } else {
+        // A broken list writes no comma here, so the item before it ends the line.
+        p.settle(0)
+        p.comma(COMMA_FLAT)
+    }
+    p.gap = SOFT_ITEM
+}
+
+/// Notes the `<` at `at`, which compares. `a < b`, `c` and `d > (e)` would read as type arguments if
+/// only line breaks stood between them, so the separators there stay.
+@overflow(wrap)
+pub fn Parser.note_less(mut p: Parser, at: u64) {
+    p.decisions.push(at * 2)
+    p.note_risk(at)
+    p.less_end = if may_take_type_args(p.tokens, at, p.quotes > 0) {
+        joined_types(p.tokens, p.pairs, at + 1)
+    } else {
+        0
+    }
+}
+
+/// Whether the number before the cursor is a pattern: `a is 1` or `{ a: 1` in one. A `..` after it
+/// would read as a range, even on the next line.
+@overflow(wrap)
+pub fn Parser.ends_number_pattern(p: Parser) -> bool {
+    let i = p.pos - 2
+    if p.tokens[i].kind is .Minus {
+        i -= 1
+    }
+    p.patterns > 0 || p.tokens[i].kind is .Is | .Pipe
+}
+
+/// Whether the token at `at` would continue the line before it if only a line break stood between.
+@overflow(wrap)
+pub fn Parser.goes_on(p: Parser, at: u64) -> bool {
+    let next = p.tokens[at].kind
+    let last = p.tokens[p.pos - 1].kind
+    if last is .Assert {
+        // As a name it needs the separator: `assert` takes its operand even from the next line.
+        return true
+    }
+    if next is .Range { return last is .Number | .Char && p.ends_number_pattern() }
+    if p.pos < p.less_end { return true }
+    if next is .LParen { return last is .Continue | .Scope | .WithTimeout }
+    if next is .Dot {
+        let after = p.tokens[at + 1]
+        return !(after.kind is .LBrace || after.names_variant())
+    }
+    if next is .From | .Catch { return p.tokens[at + 1].kind is .LBrace }
+    (next >= .Question && next <= .Coalesce && !(next is .Range | .Bang | .Tilde | .Ellipsis))
+        || next is .Is | .Fails | .LBrace | .Colon
+}
+
+/// `{ a, b: pat, .. }` after a variant.
+pub fn Parser.pattern_fields(mut p: Parser) fails { SyntaxError } {
+    p.take()
+    if p.kind() is .RBrace {
+        p.take()
+        return
+    }
+    let g = p.open()
+    p.ops.push(OP_SHIFT | INDENT)
+    p.gap = SOFT_SPACE
+    p.patterns += 1
+    let stays = p.keeps_commas()
+    while !(p.kind() is .RBrace) {
+        if p.kind() is .Range {
+            p.take()
+        } else {
+            p.name()?
+            if p.kind() is .Colon {
+                p.take_then_space()
+                p.pattern(true)?
+            }
+        }
+        p.field_end(stays)?
+    }
+    p.patterns -= 1
+    p.ops.push(OP_SHIFT | DEDENT)
+    p.gap_before_close(SOFT_SPACE)
+    p.take()
+    p.close_with(g, 0, 0, 0)
+}
+
+/// Whether the `{` at the cursor, after `is Variant` in a header, holds its fields and isn't the
+/// body. Also notes what keeps Blood's answer the same once clot has moved the braces and dropped
+/// the separators between names.
+@overflow(wrap)
+pub fn Parser.fields_follow(mut p: Parser) -> bool {
+    let open = p.pos
+    let end = p.pairs[open].to_u64()
+    let below = p.on_new_line()
+    let body_below = starts_line(p.tokens[end + 1])
+    let shape = p.brace_shape(open, .Never)
+    let fields = p.reads_fields(shape, below, body_below)
+    if !fields && body_below && p.tokens[end + 1].kind is .LBrace && p.reads_fields(shape, below, false) {
+        // In `if if a is b {}`, the outer body has to stay below.
+        p.line_starts = end + 1
+        p.risky = true
+    }
+    p.decisions.push(open * 2 + (if fields { 1 } else { 0 }))
+    if !p.holds_names(open) { return fields }
+    if fields {
+        p.bare_fields = end + 1
+        // Only a comment keeps clot from putting both braces on the pattern's line.
+        let below = p.tokens[open].flags & HAS_COMMENT != 0
+        let body_below = p.tokens[end + 1].flags & HAS_COMMENT != 0
+        // A `|` gets a space behind it, so it never looks like a closure's.
+        if !(p.tokens[end + 1].kind is .Pipe) && !p.reads_fields(.Names, below, body_below) {
+            p.names_end = end
+            p.risky = true
+        }
+    } else if p.reads_fields(.Names, true, body_below) {
+        p.names_end = end
+        p.risky = true
+    } else if p.reads_fields(.Names, false, body_below) {
+        p.body_below = open
+        p.risky = true
+    }
+    fields
+}
+
+/// Blood's rule for the `{` at the cursor after `is Variant`: whether braces of that shape hold
+/// fields. `below` and `body_below` say whether they and what follows them start a line.
+@overflow(wrap)
+priv fn Parser.reads_fields(p: Parser, shape: BraceShape, below: bool, body_below: bool) -> bool {
+    let behind = p.pairs[p.pos].to_u64() + 1
+    let after = p.tokens[behind].kind
+    if after is .AndAnd | .OrOr { return true }
+    if after is .LBrace { return !body_below || shape is .Fields || shape is .Names && !below && behind > p.pos + 2 }
+    let tested = p.in_condition(1) && p.tests_pattern(behind)
+    let prefers = p.in_condition(1) && p.prefers_fields
+    match shape {
+        .Fields => tested || prefers || after is .Pipe
+        .Names => tested && prefers || after is .Pipe && !p.closure_starts_line(behind)
+        .Other => false
+    }
+}
+
+/// Whether the braces at `open` hold nothing but names. Without the separators, which go away
+/// when each name gets a line, Blood no longer sees whether they are fields or a body.
+@overflow(wrap)
+pub fn Parser.holds_names(p: Parser, open: u64) -> bool {
+    let i = open + 1
+    while p.tokens[i].kind is .Comma | .Semi || p.tokens[i].kind.is_name() {
+        i += 1
+    }
+    p.tokens[i].kind is .RBrace
+}
+
+/// Whether the braces at `open` could read as a literal's if other separators stood between the
+/// names at their start: names alone, or in a quote names and then `..$x`.
+@overflow(wrap)
+pub fn Parser.may_hold_fields(p: Parser, open: u64) -> bool {
+    let i = open + 1
+    while p.tokens[i].kind is .Comma | .Semi || p.tokens[i].kind.is_name() {
+        i += 1
+    }
+    p.tokens[i].kind is .RBrace || p.quotes > 0 && p.tokens[i].kind is .Range && p.tokens[i + 1].kind is .Dollar
+}
+
+/// Whether the first `{` of the condition at the cursor closes right before its first `is`. Then
+/// Blood reads braces in the condition as fields where it can.
+@overflow(wrap)
+pub fn Parser.starts_with_fields(p: Parser) -> bool {
+    let i = p.pos
+    loop {
+        match p.tokens[i].kind {
+            .Is | .Semi | .RParen | .RBracket | .RBrace | .End => return false
+            .LParen | .LBracket => { i = p.pairs[i].to_u64() + 1 }
+            .LBrace => break
+            _ => { i += 1 }
+        }
+    }
+    if i == p.pos || !p.tests_pattern(p.pairs[i].to_u64() + 1) { return false }
+    match p.tokens[i - 1].kind {
+        .Text | .Bytes | .CText | .Char | .RBracket | .Question => false
+        .Number | .True | .False => i > 1 && p.tokens[i - 2].kind is .Dot
+        _ => true
+    }
+}
+
+/// Whether the parser stands directly in an `if` condition, `deeper` levels down.
+@inline(always)
+@overflow(wrap)
+pub fn Parser.in_condition(p: Parser, deeper: u64) -> bool { p.condition != 0 && p.depth == p.condition + deeper }
+
+/// What the first tokens after a `{` say about it.
+@derive(Copy, Eq)
+pub enum BraceShape {
+    /// `{ a: .. }`, `{ a, .. }` or `{ .. }`.
+    Fields
+    /// `{ a }`, lines of single names or `{}`.
+    Names
+    Other
+}
+
+/// Where a quote's `..$x` adds fields to braces. Anywhere else it adds statements.
+@derive(Copy, Eq)
+pub enum Splices {
+    /// A pattern takes none.
+    Never
+    /// Behind names, as in `Pair { at, ..$x }`.
+    BehindNames
+    /// Alone too, as in `$shape { ..$x }`.
+    Anywhere
+}
+
+@overflow(wrap)
+pub fn Parser.brace_shape(p: Parser, open: u64, splices: Splices) -> BraceShape {
+    let i = open + 1
+    loop {
+        let k = p.tokens[i].kind
+        if k is .RBrace { return .Names }
+        let next = p.tokens[i + 1]
+        if k is .Range {
+            if p.quotes == 0 || !(next.kind is .Dollar) { return .Fields }
+            let alone = i == open + 1
+            if splices is .Never || alone && !(splices is .Anywhere) { return .Other }
+            return p.splice_shape(i + 1, !alone)
+        }
+        if !k.is_name() || next.kind is .Colon && p.tokens[i + 2].kind is .Colon { return .Other }
+        if next.kind is .Comma | .Colon { return .Fields }
+        if !(next.kind is .RBrace) && !starts_line(next) { return .Other }
+        i += 1
+    }
+}
+
+/// What the token behind the splice at `dollar` says about the braces that end in it, by Blood's
+/// rule. With `updates`, names stand before the splice.
+@overflow(wrap)
+pub fn Parser.splice_shape(p: Parser, dollar: u64, updates: bool) -> BraceShape {
+    let at = if p.tokens[dollar + 1].kind is .LParen { p.pairs[dollar + 1].to_u64() + 1 } else { dollar + 2 }
+    let next = p.tokens[at]
+    if next.kind is .RBrace { return if starts_line(next) { .Names } else { .Fields } }
+    if !updates || next.kind is .Semi { return .Other }
+    if next.kind is .Comma || !starts_line(next) { return .Fields }
+    let goes_on = match next.kind {
+        .Dot => !(p.tokens[at + 1].kind is .LBrace || p.tokens[at + 1].names_variant())
+        .Minus => !p.tokens[at + 1].touches()
+        .Pipe => !p.closure_starts_line(at)
+        .Is => p.tests_pattern(at)
+        .Question | .Assign | .OpAssign => true
+        _ => operator_level(next.kind) != 0
+    }
+    if goes_on {
+        .Names
+    } else {
+        .Other
+    }
+}

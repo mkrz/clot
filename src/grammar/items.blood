@@ -1,0 +1,562 @@
+/// Files, items and their signatures.
+namespace clot
+
+@derive(Copy, Eq)
+pub enum Owner {
+    File
+    Trait
+    Service
+    Impl
+    Layer
+}
+
+/// A whole file: a manifest's one value or the items of a module.
+pub fn Parser.file(mut p: Parser) fails { SyntaxError } {
+    let first = p.kind()
+    if first is .Word || (first is .Dot && p.kind_at(1) is .Word) {
+        let _ = p.expr()?
+        if !(p.kind() is .End) { fail p.expected("the end of the file") }
+        return
+    }
+    while !(p.kind() is .End) {
+        if p.kind() is .Namespace {
+            p.take_then_space()
+            p.path()?
+            p.item_line_end()?
+        } else {
+            p.item(.File)?
+        }
+        p.gap = HARD_ITEM
+    }
+    p.settle(0)
+}
+
+/// The end of a one-line item: a `;` that goes away, a new line, `}` or the end of the file.
+pub fn Parser.item_line_end(mut p: Parser) fails { SyntaxError } {
+    if p.kind() is .Semi {
+        p.semicolon()
+    } else if !(p.kind() is .RBrace | .End) && !p.on_new_line() {
+        fail p.expected("a new line")
+    }
+}
+
+/// `@name(args)` lines or, for `inline`, attributes that share the line they were written on.
+pub fn Parser.attributes(mut p: Parser, own_lines: bool) fails { SyntaxError } {
+    while p.kind() is .At {
+        p.take()
+        p.path()?
+        if p.kind() is .LParen {
+            p.call_args()?
+        }
+        p.gap = if own_lines || p.on_new_line() { HARD } else { SPACE }
+    }
+}
+
+/// `pub` or `priv`; `pub` is a name where no other word follows it on the line.
+pub fn Parser.visibility(mut p: Parser) {
+    if p.kind() is .Priv {
+        p.take_then_space()
+    } else if p.kind() is .Pub {
+        let next = p.tokens[p.pos + 1]
+        if !starts_line(next) && (next.kind is .Word || next.kind >= .Wild) {
+            p.take_then_space()
+        }
+    }
+}
+
+pub fn Parser.item(mut p: Parser, owner: Owner) fails { SyntaxError } {
+    p.attributes(true)?
+    p.visibility()
+    while p.kind() is .Linear | .Shareable | .Extern {
+        p.take_then_space()
+    }
+    if !(owner is .File) && !(p.kind() is .Fn) { fail p.expected("`fn`") }
+    match p.kind() {
+        .Fn => p.function(owner)?
+        .Struct => {
+            p.item_head()?
+            p.fields()?
+        }
+        .Enum => {
+            p.item_head()?
+            p.variants()?
+        }
+        .Const => {
+            p.take_then_space()
+            p.path()?
+            p.expect(.Colon, "`:`")?
+            p.gap = SPACE
+            p.typ()?
+            p.item_value()?
+            p.item_line_end()?
+        }
+        .Type => {
+            p.take_then_space()
+            p.path()?
+            if !(p.kind() is .Assign) { fail p.expected("`=`") }
+            p.take_spaced()
+            p.gap = SPACE
+            p.typ()?
+            if p.kind() is .Where {
+                p.take_spaced()
+                p.gap = SPACE
+                let _ = p.expr()?
+            }
+            p.item_line_end()?
+        }
+        .Test | .Prop => p.test()?
+        .Trait => {
+            p.item_head()?
+            p.members(.Trait)?
+        }
+        .Service => {
+            p.take_then_space()
+            p.path()?
+            if p.kind() is .Default {
+                p.take_spaced()
+                p.gap = SPACE
+                p.typ()?
+            }
+            p.members(.Service)?
+        }
+        .Bundle => {
+            p.take_then_space()
+            p.path()?
+            p.bundle()?
+        }
+        .Layer => p.layer()?
+        .Impl => p.implementation()?
+        _ => fail p.wrong("no item starts like this; expected `fn`, `struct`, `enum`, `const`, `test` or another item")
+    }
+}
+
+/// `struct Name<T>`.
+pub fn Parser.item_head(mut p: Parser) fails { SyntaxError } {
+    p.take_then_space()
+    p.path()?
+    p.generics()?
+}
+
+/// ` = value`.
+pub fn Parser.item_value(mut p: Parser) fails { SyntaxError } {
+    if !(p.kind() is .Assign) { fail p.expected("`=`") }
+    p.take_spaced()
+    p.gap = SPACE
+    let _ = p.expr()?
+}
+
+/// `<T: A + B, U = X>`.
+pub fn Parser.generics(mut p: Parser) fails { SyntaxError } {
+    if !(p.kind() is .Lt) { return }
+    p.take()
+    while !(p.kind() is .Gt) {
+        p.name()?
+        if p.kind() is .Colon {
+            p.take_then_space()
+            loop {
+                if p.kind() is .Question {
+                    p.take()
+                }
+                p.typ()?
+                if !(p.kind() is .Plus) { break }
+                p.take_spaced()
+                p.gap = SPACE
+            }
+        }
+        if p.kind() is .Assign {
+            p.take_spaced()
+            p.gap = SPACE
+            p.typ()?
+        }
+        p.list_step(.Gt)?
+    }
+    p.gap = TIGHT
+    p.take()
+}
+
+/// A body that always opens.
+pub fn Parser.open_body(mut p: Parser, what: str) -> bool fails { SyntaxError } {
+    p.gap = SPACE
+    if !(p.kind() is .LBrace) { fail p.expected(what) }
+    p.open_brace()?
+    if p.kind() is .RBrace && p.tokens[p.pos].flags & HAS_COMMENT == 0 {
+        p.take()
+        return false
+    }
+    p.ops.push(OP_SHIFT | INDENT)
+    p.gap = HARD
+    true
+}
+
+pub fn Parser.close_body(mut p: Parser) {
+    p.ops.push(OP_SHIFT | DEDENT)
+    p.gap = HARD
+    p.take()
+}
+
+/// After a field or variant on its own line.
+@overflow(wrap)
+pub fn Parser.line_field_end(mut p: Parser) fails { SyntaxError } {
+    let at_comma = p.kind() is .Comma
+    let next = if at_comma { p.pos + 1 } else { p.pos }
+    if p.tokens[next].kind is .RBrace {
+        p.comma(0)
+        return
+    }
+    if !at_comma && !p.on_new_line() { fail p.expected("`,` or a new line") }
+    if p.goes_on(next) {
+        p.comma(ALWAYS)
+    } else {
+        p.comma(0)
+    }
+    p.gap = HARD_ITEM
+}
+
+/// Whether the braces at the cursor hold something that starts on their own line. As in a literal,
+/// the first line break decides: without it, the body stays on the line if it fits.
+@overflow(wrap)
+pub fn Parser.starts_inline(p: Parser) -> bool {
+    p.kind() is .LBrace && !(p.kind_at(1) is .RBrace) && !starts_line(p.tokens[p.pos + 1])
+}
+
+pub fn Parser.fields(mut p: Parser) fails { SyntaxError } {
+    if p.starts_inline() {
+        p.gap = SPACE
+        return p.inline_body(false)?
+    }
+    if !p.open_body("the fields")? { return }
+    while !(p.kind() is .RBrace) {
+        if !(p.scan(.Declared) is .Line) {
+            p.field()?
+        }
+        p.line_field_end()?
+    }
+    p.close_body()
+}
+
+pub fn Parser.field(mut p: Parser) fails { SyntaxError } {
+    p.attributes(false)?
+    p.visibility()
+    p.name()?
+    p.expect(.Colon, "`:` and the field's type")?
+    p.gap = SPACE
+    p.typ()?
+    if p.kind() is .Assign {
+        p.item_value()?
+    }
+}
+
+pub fn Parser.variants(mut p: Parser) fails { SyntaxError } {
+    if p.starts_inline() {
+        p.gap = SPACE
+        return p.inline_body(true)?
+    }
+    if !p.open_body("the variants")? { return }
+    while !(p.kind() is .RBrace) {
+        p.variant()?
+        p.line_field_end()?
+    }
+    p.close_body()
+}
+
+pub fn Parser.variant(mut p: Parser) fails { SyntaxError } {
+    p.attributes(false)?
+    p.visibility()
+    p.name()?
+    if p.kind() is .LParen {
+        p.type_list(.LParen, .RParen)?
+    } else if p.kind() is .LBrace {
+        p.gap = SPACE
+        p.inline_body(false)?
+    }
+}
+
+/// Fields or variants in braces that stay on the line if they fit.
+@overflow(wrap)
+pub fn Parser.inline_body(mut p: Parser, variants: bool) fails { SyntaxError } {
+    p.take()
+    if p.kind() is .RBrace {
+        p.take()
+        return
+    }
+    let g = p.open()
+    p.ops.push(OP_SHIFT | INDENT)
+    p.gap = SOFT_SPACE
+    let texts = p.odd_lines.len()
+    while !(p.kind() is .RBrace) {
+        if variants {
+            p.variant()?
+        } else {
+            p.field()?
+        }
+        p.field_end(false)?
+    }
+    if p.odd_lines.len() > texts {
+        // Text over several lines never shares a line with the braces.
+        p.breaks += 1
+    }
+    p.ops.push(OP_SHIFT | DEDENT)
+    p.gap_before_close(SOFT_SPACE)
+    p.take()
+    p.close_with(g, 0, 0, 0)
+}
+
+pub fn Parser.members(mut p: Parser, owner: Owner) fails { SyntaxError } {
+    if !p.open_body("the members")? { return }
+    while !(p.kind() is .RBrace) {
+        if p.kind() is .Range {
+            p.take()
+        } else if owner is .Layer && p.kind() is .Let {
+            p.let_statement()?
+            p.item_line_end()?
+        } else if owner is .Layer && p.kind() is .Defer | .Errdefer {
+            p.take_then_space()
+            let _ = p.expr()?
+            p.item_line_end()?
+        } else {
+            p.item(owner)?
+        }
+        if !(p.kind() is .RBrace) {
+            p.gap = HARD_ITEM
+        }
+    }
+    p.close_body()
+}
+
+/// `test "name" { .. }` and `prop "name"(x: T) where cond { .. }`.
+pub fn Parser.test(mut p: Parser) fails { SyntaxError } {
+    p.take_then_space()
+    p.expect(.Text, "the name in quotes")?
+    if p.kind() is .LParen {
+        p.params()?
+    }
+    if p.kind() is .Where {
+        p.take_spaced()
+        p.gap = SPACE
+        p.header()?
+    }
+    p.gap = SPACE
+    if p.kind() is .Provide {
+        p.take_then_space()
+        p.brace_items()?
+        p.gap = SPACE
+    }
+    p.block(.Open)?
+}
+
+/// ` = { A, B }`. Only commas separate a bundle's layers.
+pub fn Parser.bundle(mut p: Parser) fails { SyntaxError } {
+    if !(p.kind() is .Assign) { fail p.expected("`=`") }
+    p.take_spaced()
+    p.gap = SPACE
+    p.expect(.LBrace, "`{`")?
+    let g = p.open()
+    p.ops.push(OP_SHIFT | INDENT)
+    p.gap = SOFT_SPACE
+    while !(p.kind() is .RBrace) {
+        p.typ()?
+        p.item_end(.RBrace, false)?
+    }
+    p.ops.push(OP_SHIFT | DEDENT)
+    p.gap_before_close(SOFT_SPACE)
+    p.take()
+    p.close_with(g, 0, 0, 0)
+    p.item_line_end()?
+}
+
+/// `layer Name(state): Service needs { .. } { .. }`.
+pub fn Parser.layer(mut p: Parser) fails { SyntaxError } {
+    p.take_then_space()
+    p.path()?
+    if p.kind() is .Assign {
+        p.bundle()?
+        return
+    }
+    if p.kind() is .LParen {
+        p.params()?
+    }
+    p.expect(.Colon, "`:` and the service")?
+    p.gap = SPACE
+    p.typ()?
+    while p.kind() is .Comma {
+        p.comma(ALWAYS)
+        p.gap = SPACE
+        p.typ()?
+    }
+    if p.kind() is .Needs | .Fails {
+        let g = p.open_clauses()
+        p.rows()?
+        p.header = .Some(g)
+    }
+    p.members(.Layer)?
+}
+
+/// `impl<T> Trait for Type { .. }` or `impl Trait for Type;`, whose `;` means something.
+pub fn Parser.implementation(mut p: Parser) fails { SyntaxError } {
+    p.take()
+    p.generics()?
+    p.gap = SPACE
+    p.typ()?
+    if !(p.kind() is .For) { fail p.expected("`for`") }
+    p.take_spaced()
+    p.gap = SPACE
+    p.typ()?
+    if p.kind() is .Semi {
+        p.take()
+    } else {
+        p.members(.Impl)?
+    }
+}
+
+/// `(a: T, mut b: U = v)`.
+pub fn Parser.params(mut p: Parser) fails { SyntaxError } {
+    p.expect(.LParen, "the parameters")?
+    if p.kind() is .RParen {
+        p.take()
+        return
+    }
+    let g = p.open()
+    p.ops.push(OP_SHIFT | INDENT)
+    p.gap = SOFT
+    while !(p.kind() is .RParen) {
+        if p.kind() is .Ellipsis {
+            p.take()
+        }
+        p.attributes(false)?
+        p.closure_param()?
+        if p.kind() is .Assign {
+            p.item_value()?
+        }
+        p.item_end(.RParen, false)?
+    }
+    p.ops.push(OP_SHIFT | DEDENT)
+    p.gap_before_close(SOFT)
+    p.take()
+    p.close_with(g, 0, 0, 0)
+}
+
+/// The clauses after a signature and the body's `{` share a group. The line before it ends the
+/// parameters' group, so the clauses move to lines of their own before the parameters do.
+pub fn Parser.open_clauses(mut p: Parser) -> Group {
+    let g = p.open()
+    p.ops.push(OP_SHIFT | INDENT)
+    g
+}
+
+/// ` needs { .. }` and ` fails { .. }`.
+pub fn Parser.rows(mut p: Parser) fails { SyntaxError } {
+    while p.kind() is .Needs | .Fails {
+        p.gap = SOFT_SPACE
+        p.take_then_space()
+        if p.kind() is .LBrace {
+            p.row()?
+        } else {
+            p.name()?
+        }
+    }
+}
+
+pub fn Parser.row(mut p: Parser) fails { SyntaxError } {
+    p.take()
+    if p.kind() is .RBrace {
+        p.take()
+        return
+    }
+    let g = p.open()
+    p.ops.push(OP_SHIFT | INDENT)
+    p.gap = SOFT_SPACE
+    while !(p.kind() is .RBrace) {
+        p.path()?
+        p.field_end(false)?
+    }
+    p.ops.push(OP_SHIFT | DEDENT)
+    p.gap_before_close(SOFT_SPACE)
+    p.take()
+    p.close_with(g, 0, 0, 0)
+}
+
+/// A function, its signature and its body, `= "symbol"` or nothing.
+@overflow(wrap)
+pub fn Parser.function(mut p: Parser, owner: Owner) fails { SyntaxError } {
+    p.take_then_space()
+    p.ops.push(OP_SHIFT | SIGNATURE)
+    p.path()?
+    p.generics()?
+    p.params()?
+    // The parameters break before the result type does, so their tail runs to its end.
+    let params: Option<Closed> = if p.closed.len() > 0 { .Some(p.closed[p.closed.len() - 1]) } else { .None }
+    p.closed.clear()
+    if p.kind() is .Arrow {
+        p.result_type()?
+    }
+    if p.kind() is .From {
+        p.take_spaced()
+        p.gap = SPACE
+        if p.kind() is .LBrace {
+            p.brace_names()?
+        } else {
+            p.name()?
+            while p.kind() is .Comma {
+                p.comma(ALWAYS)
+                p.gap = SPACE
+                p.name()?
+            }
+        }
+    }
+    let width = p.width
+    let clauses: Option<Group> = if p.kind() is .Needs | .Fails | .Requires | .Ensures {
+        .Some(p.open_clauses())
+    } else {
+        .None
+    }
+    p.rows()?
+    while p.kind() is .Requires | .Ensures {
+        p.gap = SOFT_SPACE
+        p.take_then_space()
+        if p.kind() is .LBrace && p.closure_follows() {
+            p.brace_closure()?
+        } else {
+            let _ = p.long_expr(.Condition)?
+        }
+    }
+    if clauses is .Some(g) {
+        if p.kind() is .LBrace {
+            p.header = .Some(g)
+        } else {
+            p.close(g)
+        }
+    }
+    if p.kind() is .LBrace {
+        if clauses is .None {
+            width += if p.kind_at(1) is .RBrace { 3 } else { 2 }
+        }
+        p.gap = SPACE
+        p.block(.Function)?
+    } else if p.kind() is .Assign {
+        p.take_spaced()
+        p.gap = SPACE
+        if p.kind() is .At {
+            p.take()
+            p.name()?
+            // `@intrinsic("name")` takes no comma behind the name.
+            p.parens()?
+        } else {
+            p.expect(.Text, "the symbol in quotes")?
+        }
+        if clauses is .None {
+            width = p.width
+        }
+        p.item_line_end()?
+    } else if owner is .File {
+        fail p.expected("the function's body")
+    } else {
+        p.item_line_end()?
+    }
+    if params is .Some(c) {
+        set_tail(mut p.ops, c, width, 0)
+        p.ops[c.op] |= GROUP_SIGNATURE
+    }
+    if clauses is .Some(g) {
+        p.ops[g.op] |= GROUP_SIGNATURE
+    }
+}

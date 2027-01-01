@@ -1,0 +1,108 @@
+/// What `clot` says. A terminal gets color and a drop of blood; CI and pipes get plain text.
+namespace clot
+
+/// Whether to talk to a person at a terminal.
+@derive(Copy, Eq)
+pub enum Voice {
+    Plain
+    Lively
+}
+
+pub fn Voice.of_terminal() -> Voice needs { std.sys.Stdio, std.sys.Env } {
+    let ci = std.sys.Env.var("CI") ?? ""
+    let quiet = !(ci is "" | "0" | "false") || (std.sys.Env.var("NO_COLOR") ?? "") != ""
+    if std.sys.Stdio.is_tty(1) && !quiet {
+        .Lively
+    } else {
+        .Plain
+    }
+}
+
+/// How a run ended.
+pub struct Summary {
+    pub check: bool
+    pub files: u64 = 0
+    /// Paths of the files that need formatting or were formatted.
+    pub changed: Vec<str> = []
+    /// Files that couldn't be read, parsed or written.
+    pub failed: u64 = 0
+    pub nanoseconds: u64 = 0
+}
+
+pub fn Summary.exit_code(s: Summary) -> u8 {
+    if s.failed > 0 {
+        2
+    } else if s.check && !s.changed.is_empty() {
+        1
+    } else {
+        0
+    }
+}
+
+/// `1 file`, `2 files`.
+priv fn count(n: u64) -> str {
+    if n == 1 {
+        "1 file"
+    } else {
+        "$n files"
+    }
+}
+
+/// The text for standard output.
+pub fn Summary.text(s: Summary, voice: Voice) -> str {
+    let out: str = ""
+    let lively = voice is .Lively
+    let changed = s.changed.len()
+    let bleeding = s.check && changed > 0
+    if bleeding {
+        for path in s.changed {
+            out.push(if lively { "  \u{1b}[31m●\u{1b}[0m $path\n" } else { "$path\n" })
+        }
+    }
+    let line = if bleeding {
+        "${count(changed)} still bleeding"
+    } else if changed > 0 {
+        "${count(changed)} clotted."
+    } else if s.failed == 0 {
+        "all files clotted."
+    } else {
+        ""
+    }
+    if line != "" && lively {
+        let (drop, color) = if bleeding { ("🩸", "31") } else { ("🩹", "32") }
+        let time = "${count(s.files)} in ${duration(s.nanoseconds)}"
+        out.push("$drop \u{1b}[1;${color}m$line\u{1b}[0m \u{1b}[2m$time\u{1b}[0m\n")
+    } else if line != "" {
+        out.push("$line\n")
+    }
+    if s.failed > 0 {
+        // No jokes when something went wrong; the reasons are on standard error.
+        out.push("${count(s.failed)} could not be formatted\n")
+    }
+    out
+}
+
+/// `850 µs`, `12 ms` or `1.4 s`.
+priv fn duration(ns: u64) -> str {
+    if ns < 1_000_000 {
+        "${ns / 1000} µs"
+    } else if ns < 1_000_000_000 {
+        "${ns / 1_000_000} ms"
+    } else {
+        "${ns / 1_000_000_000}.${ns / 100_000_000 % 10} s"
+    }
+}
+
+/// `path:line:column: reason`.
+pub fn describe(path: str, source: [u8], error: SyntaxError) -> str {
+    let at = std.num.min(error.at.to_u64(), source.len())
+    let line: u64 = 1
+    let start: u64 = 0
+    for i in 0..at {
+        if source[i] == '\n' {
+            line += 1
+            start = i + 1
+        }
+    }
+    "$path:$line:${char_count(source, start, at) + 1}: ${error.reason}"
+}

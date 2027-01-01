@@ -1,0 +1,341 @@
+/// Tokens as the lexer writes them and the parser and printer read them.
+namespace clot
+
+/// What a token is. Operators that assign (`+=`) are one token; `>` is always a single token, so
+/// `>>` in `Vec<Vec<T>>` needs no splitting and the parser joins touching ones into a shift.
+@derive(Copy, Eq, Ord, Show)
+pub enum Kind {
+    End
+    Word
+    Number
+    Text
+    Bytes
+    CText
+    Char
+    Pin
+
+    LParen
+    RParen
+    LBracket
+    RBracket
+    LBrace
+    RBrace
+    Comma
+    Semi
+    Colon
+    Dot
+    At
+    Dollar
+    Question
+    Assign
+    OpAssign
+    Range
+    RangeEq
+    Ellipsis
+    Arrow
+    FatArrow
+    Lt
+    Gt
+    Plus
+    Minus
+    Star
+    Slash
+    Percent
+    Amp
+    Pipe
+    Caret
+    Bang
+    Tilde
+    EqEq
+    NotEq
+    LtEq
+    Shl
+    AndAnd
+    OrOr
+    Coalesce
+
+    Wild
+    Namespace
+    Priv
+    Fn
+    Struct
+    Enum
+    Const
+    Test
+    Requires
+    Ensures
+    View
+    Mut
+    Move
+    Let
+    If
+    Else
+    Match
+    Loop
+    For
+    Recur
+    Continue
+    While
+    Return
+    Break
+    Region
+    SelfValue
+    SelfType
+    True
+    False
+
+    Assert
+    Fail
+    Try
+    Provide
+    Scope
+    Fork
+    All
+    Race
+    Quote
+    RaceOk
+    WithTimeout
+
+    Dyn
+    Buf
+    Simd
+    StringType
+    Substring
+
+    Is
+    As
+    In
+    Where
+    From
+    Needs
+    Fails
+    Catch
+    Extern
+    Service
+    Layer
+    Bundle
+    Default
+    Trait
+    Impl
+    Type
+    Linear
+    Defer
+    Copy
+    Errdefer
+    Shareable
+    Pub
+    Prop
+}
+
+/// A comment stands between this token and the one before it.
+pub const HAS_COMMENT: u8 = 1
+/// A word that starts with `A`..`Z`.
+pub const UPPER: u8 = 4
+/// The token's width isn't its byte length: it spans lines or holds non-ASCII text.
+/// `Lexed.odd` has its real widths.
+pub const ODD: u8 = 8
+
+/// `Token.gap`: nothing, one space or other blanks on the same line.
+pub const GAP_NONE: u8 = 0
+pub const GAP_SPACE: u8 = 1
+pub const GAP_BLANKS: u8 = 2
+
+/// One token. `gap` is what the source has before it, after the previous token or comment: one of
+/// the `GAP_` values, or `GAP_BLANKS` plus the number of line breaks, up to 3.
+@derive(Copy)
+pub struct Token {
+    pub lo: u32
+    pub hi: u32
+    pub kind: Kind
+    pub gap: u8
+    pub flags: u8
+}
+
+/// A `//` or `///` comment (or the `#!` line), without trailing spaces.
+@derive(Copy)
+pub struct Comment {
+    pub lo: u32
+    pub hi: u32
+    pub gap: u8
+}
+
+/// The widths of a token flagged `ODD`: its first and last line in characters.
+@derive(Copy)
+pub struct OddWidth {
+    pub first: u32
+    pub last: u32
+    pub lines: bool
+}
+
+/// Everything the lexer found in one file. Reused from file to file.
+pub struct Lexed {
+    pub tokens: Vec<Token> = []
+    pub comments: Vec<Comment> = []
+    pub odd: Vec<OddWidth> = []
+    /// For a token that opens a bracket, the index of the one that closes it.
+    pub pairs: Vec<u32> = []
+    /// Brackets still open while the lexer runs.
+    pub open: Vec<u32> = []
+    /// Where the code starts: after a byte order mark, if there is one.
+    pub start: u64 = 0
+    /// Whether spaces and line breaks are the only blanks between tokens.
+    pub plain_blanks: bool = true
+}
+
+/// Why a file can't be formatted, and the byte where that shows.
+pub struct SyntaxError {
+    pub at: u32
+    pub reason: str
+}
+
+/// Whether a word of this kind can name something without `r#`.
+@inline(always)
+pub fn Kind.is_name(k: Kind) -> bool { k is .Word | .View || k >= .Assert }
+
+/// Whether a word of this kind can follow a `.`.
+@inline(always)
+pub fn Kind.is_member(k: Kind) -> bool { k is .Word | .Number || (k >= .Wild && !(k is .Mut | .Move)) }
+
+/// Whether a `.` before this token starts a value such as `.None` at the start of a line.
+@inline(always)
+pub fn Token.names_variant(t: Token) -> bool { t.flags & UPPER != 0 && !(t.kind is .SelfType) }
+
+/// Whether nothing stands between this token and the one before it.
+@inline(always)
+pub fn Token.touches(t: Token) -> bool { t.gap == GAP_NONE }
+
+/// How many line breaks a `gap` value stands for.
+@inline(always)
+@overflow(wrap)
+pub fn line_breaks(gap: u8) -> u64 {
+    if gap > GAP_BLANKS {
+        (gap - GAP_BLANKS).to_u64()
+    } else {
+        0
+    }
+}
+
+/// How many kinds there are.
+pub const KIND_COUNT: u64 = 115
+
+/// The kind's position in `Kind`, for tables. Compiles to nothing.
+@inline(always)
+pub fn Kind.index(k: Kind) -> u64 {
+    match k {
+        .End => 0
+        .Word => 1
+        .Number => 2
+        .Text => 3
+        .Bytes => 4
+        .CText => 5
+        .Char => 6
+        .Pin => 7
+        .LParen => 8
+        .RParen => 9
+        .LBracket => 10
+        .RBracket => 11
+        .LBrace => 12
+        .RBrace => 13
+        .Comma => 14
+        .Semi => 15
+        .Colon => 16
+        .Dot => 17
+        .At => 18
+        .Dollar => 19
+        .Question => 20
+        .Assign => 21
+        .OpAssign => 22
+        .Range => 23
+        .RangeEq => 24
+        .Ellipsis => 25
+        .Arrow => 26
+        .FatArrow => 27
+        .Lt => 28
+        .Gt => 29
+        .Plus => 30
+        .Minus => 31
+        .Star => 32
+        .Slash => 33
+        .Percent => 34
+        .Amp => 35
+        .Pipe => 36
+        .Caret => 37
+        .Bang => 38
+        .Tilde => 39
+        .EqEq => 40
+        .NotEq => 41
+        .LtEq => 42
+        .Shl => 43
+        .AndAnd => 44
+        .OrOr => 45
+        .Coalesce => 46
+        .Wild => 47
+        .Namespace => 48
+        .Priv => 49
+        .Fn => 50
+        .Struct => 51
+        .Enum => 52
+        .Const => 53
+        .Test => 54
+        .Requires => 55
+        .Ensures => 56
+        .View => 57
+        .Mut => 58
+        .Move => 59
+        .Let => 60
+        .If => 61
+        .Else => 62
+        .Match => 63
+        .Loop => 64
+        .For => 65
+        .Recur => 66
+        .Continue => 67
+        .While => 68
+        .Return => 69
+        .Break => 70
+        .Region => 71
+        .SelfValue => 72
+        .SelfType => 73
+        .True => 74
+        .False => 75
+        .Assert => 76
+        .Fail => 77
+        .Try => 78
+        .Provide => 79
+        .Scope => 80
+        .Fork => 81
+        .All => 82
+        .Race => 83
+        .Quote => 84
+        .RaceOk => 85
+        .WithTimeout => 86
+        .Dyn => 87
+        .Buf => 88
+        .Simd => 89
+        .StringType => 90
+        .Substring => 91
+        .Is => 92
+        .As => 93
+        .In => 94
+        .Where => 95
+        .From => 96
+        .Needs => 97
+        .Fails => 98
+        .Catch => 99
+        .Extern => 100
+        .Service => 101
+        .Layer => 102
+        .Bundle => 103
+        .Default => 104
+        .Trait => 105
+        .Impl => 106
+        .Type => 107
+        .Linear => 108
+        .Defer => 109
+        .Copy => 110
+        .Errdefer => 111
+        .Shareable => 112
+        .Pub => 113
+        .Prop => 114
+    }
+}

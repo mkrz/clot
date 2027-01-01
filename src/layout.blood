@@ -1,0 +1,589 @@
+/// The layout list between the parser and the printer.
+///
+/// The parser reads the tokens once and appends one `u64` per step: take a token, drop it, open a
+/// group, indent. Tokens are always taken in source order, so no step names one. A group either
+/// fits on the line or breaks, and the parser already notes how wide it is, so the printer never
+/// looks ahead.
+namespace clot
+
+priv const OP_NONE: u64 = 0
+priv const OP_TOKEN: u64 = 1
+priv const OP_GAP: u64 = 2
+priv const OP_DROP: u64 = 3
+priv const OP_COMMA: u64 = 4
+priv const OP_OPEN: u64 = 5
+priv const OP_SHIFT: u64 = 6
+priv const OP_KEEP: u64 = 7
+priv const OP_MASK: u64 = 15
+
+/// What stands between a token and the one before it. The `SOFT` ones turn into a line break when
+/// their group breaks. The odd ones are one space otherwise.
+priv const TIGHT: u64 = 0
+priv const SPACE: u64 = 1 << 4
+priv const SOFT: u64 = 2 << 4
+priv const SOFT_SPACE: u64 = 3 << 4
+/// Between two items of a group: like `SOFT_SPACE`, and a broken group keeps one blank line.
+priv const SOFT_ITEM: u64 = 5 << 4
+/// Between short list items and `|` alternatives: breaks only when the next one doesn't fit. The
+/// step's upper bits hold how wide that one is and, where a line of a grid starts, how wide the
+/// widest line is: if that fits, the grid keeps its lines.
+priv const FILL: u64 = 7 << 4
+priv const FILL_SHIFT: u64 = 8
+/// `SOFT` before a `.call()` and `SOFT_SPACE` before an operator or a header's `{`: on a line that
+/// starts with the bracket its left side ends in, it stays closed if the rest of the chain fits.
+/// The upper bits hold how wide that is. `GLUE_BRACE` tells the `{`, which stands one indent further out than the operators.
+priv const GLUE_BRACE: u64 = 1 << 28
+/// If the rest doesn't fit but the right side can break in its own brackets: the width up to and
+/// with the opening one.
+priv const GLUE_HEAD_SHIFT: u64 = 29
+/// `SOFT_SPACE` before an `is`: how wide it is with its pattern, and up to the first bracket in
+/// that. If the pattern has to break anyway, it does so beside the value.
+priv const PATTERN_SHIFT: u64 = 45
+priv const PATTERN_HEAD_SHIFT: u64 = 54
+priv const HARD: u64 = 8 << 4
+/// Like `HARD`, but as wide as `SOFT_SPACE` where a group counts its width.
+priv const HARD_SPACE: u64 = 9 << 4
+/// Between statements and items: keeps one blank line.
+priv const HARD_ITEM: u64 = 10 << 4
+priv const GAP_MASK: u64 = 15 << 4
+
+/// `OP_KEEP`: the source already has the next tokens as they look on one line. If they fit, take
+/// that many tokens as they are and skip the steps that lay them out. Without such steps the line
+/// has to fit; if it doesn't, the whole file is laid out again without the line scanner.
+/// The tail is how many characters follow on the line.
+priv const KEEP_TAIL_SHIFT: u64 = 4
+priv const KEEP_TAIL_MASK: u64 = 3
+priv const KEEP_TOKENS_SHIFT: u64 = 8
+priv const KEEP_STEPS_SHIFT: u64 = 36
+priv const KEEP_MAX: u64 = (1 << 28) - 1
+
+/// `OP_COMMA`: write it in a group that fits, in one that breaks, and whether the source has it.
+priv const COMMA_FLAT: u64 = 1 << 4
+priv const COMMA_BROKEN: u64 = 1 << 5
+priv const COMMA_WRITTEN: u64 = 1 << 6
+
+/// `OP_SHIFT`, in this order: undo an indent, close a group, indent.
+priv const DEDENT: u64 = 1 << 4
+priv const CLOSE: u64 = 1 << 5
+priv const INDENT: u64 = 1 << 6
+/// The indent of a group that can hug its last item: it doesn't apply then.
+priv const INDENT_ITEMS: u64 = 1 << 7
+priv const DEDENT_ITEMS: u64 = 1 << 8
+/// A signature starts on this line.
+priv const SIGNATURE: u64 = 1 << 9
+/// Around the pattern of an `is`: it keeps the indent of the `is` if that starts its line.
+priv const PATTERN_START: u64 = 1 << 10
+priv const PATTERN_END: u64 = 1 << 11
+priv const LAST_SHIFT: u64 = 16
+
+/// `OP_OPEN`: the group holds a line break already.
+priv const GROUP_HARD: u64 = 1 << 4
+/// The last item may break on its own while the group's brackets hug it.
+priv const GROUP_HUG: u64 = 1 << 5
+/// With `GROUP_HUG`: hug only if the last item wouldn't fit on a line of its own. The indent step
+/// after the opening one holds that item's width.
+priv const GROUP_HUG_LATE: u64 = 1 << 7
+/// Only the parent's closing bracket follows this group.
+priv const GROUP_LAST: u64 = 1 << 6
+priv const FLAT_SHIFT: u64 = 8
+priv const FLAT_MAX: u64 = (1 << 20) - 1
+priv const TAIL_SHIFT: u64 = 28
+priv const TAIL_MAX: u64 = (1 << 16) - 1
+priv const HEAD_SHIFT: u64 = 44
+priv const HEAD_MAX: u64 = (1 << 16) - 1
+/// With `GROUP_HUG`, a chain whose last operator has a literal, a list or a block on its right. No
+/// line is longer than `SIDE_MAX`, so the head's bits hold the head and the right side's width.
+priv const GROUP_CHAIN: u64 = 1 << 62
+/// A function's parameters, or its clauses: the style lets them run past the line's width, so a search
+/// for the name shows the whole signature. Both bits stand for this, as no chain is a body.
+priv const GROUP_SIGNATURE: u64 = 3 << 62
+/// A function's body: it opens if the signature spans lines.
+priv const GROUP_BODY: u64 = 1 << 63
+priv const RIGHT_SHIFT: u64 = 53
+priv const SIDE_MAX: u64 = (1 << 9) - 1
+
+/// What an expression looks like from outside, for the brackets around it.
+@derive(Copy, Eq)
+pub enum Shape {
+    /// Nothing to break inside.
+    Atom
+    /// Ends in a bracketed body that can break on its own: a literal, a list, a block.
+    Body
+    /// A closure, or a call that ends in one.
+    Closure
+    /// A call.
+    Call
+    /// Operators, assignments, everything else.
+    Open
+}
+
+/// What a value is to the `{` after it, in Blood's terms. Brackets around the value change nothing.
+@derive(Copy, Eq)
+pub enum Base {
+    /// Takes no fields.
+    Other
+    /// Names a type: `Pair`, `.Dot` or `Pair<u8>`.
+    Path
+    /// Ends in `.name`.
+    Field
+    /// A quote's `$x`.
+    Splice
+    /// Ends in a quote's `.$x`.
+    SpliceField
+}
+
+/// A group while the parser is still inside it.
+@derive(Copy)
+pub struct Group {
+    op: u64
+    width: u64
+    breaks: u64
+    odd_lines: u64
+}
+
+/// Tokens from one point on, while the parser reads them.
+@derive(Copy)
+pub struct Stretch {
+    op: u64
+    token: u64
+    breaks: u64
+    misfits: u64
+}
+
+/// A group that closed since the last possible line break, still waiting for its tail.
+@derive(Copy)
+pub struct Closed {
+    op: u64
+    width: u64
+}
+
+/// A place where a line could break before an operator or a `.call()`, decided once the whole
+/// chain is known.
+@derive(Copy)
+pub struct Mark {
+    /// The token step of the operator or dot; the slot before it is `op - 1`.
+    op: u64
+    /// Where the operand after the operator starts: its first free slot.
+    slot: u64
+    level: u64
+    /// Width and unavoidable breaks before the operator, and the width at `slot`.
+    width: u64
+    breaks: u64
+    slot_width: u64
+    /// For a dot, the group that closed right before it. For an `is`, the free step
+    /// behind its pattern and the width at the end of the first alternative, 0 if it's the only one.
+    closed: Closed = Closed { op: 0, width: 0 }
+}
+
+/// The token reader and layout writer the grammar works on. Reused from file to file.
+pub struct Parser {
+    tokens: Vec<Token> = []
+    pairs: Vec<u32> = []
+    odd: Vec<OddWidth> = []
+    odd_at: u64 = 0
+    pos: u64 = 0
+    ops: Vec<u64> = []
+    /// What goes before the next token.
+    gap: u64 = TIGHT
+    /// `flush_gap` already wrote and counted it.
+    gap_counted: bool = false
+    /// Characters written so far if every group fits.
+    width: u64 = 0
+    /// Line breaks no group can avoid, counted.
+    breaks: u64 = 0
+    /// Whether the line scanner may take whole lines, and what fits on one.
+    scans: bool = true
+    line_width: u64 = 120
+    /// The shape of the last argument that the scanner took.
+    line_shape: Shape = .Open
+    /// Blocks and bodies around the current token.
+    nesting: u64 = 0
+    /// Tokens so far that the source spaces differently than one line would.
+    misfits: u64 = 0
+    /// Widths at the first line end of every token that spans lines.
+    odd_lines: Vec<u64> = []
+    closed: Vec<Closed> = []
+    marks: Vec<Mark> = []
+    dots: Vec<Mark> = []
+    types: TypeScan = TypeScan {}
+    /// Width right after the opening bracket of the last `Shape.Body` or `Shape.Call`.
+    body_width: u64 = 0
+    /// The last value.
+    base: Base = .Other
+    /// The token behind the last `if` that starts a statement and has no `else`.
+    bare_if: u64 = 0
+    depth: u64 = 0
+    /// Token that starts the current statement: an `if` there always opens its branches.
+    statement: u64 = 0
+    quotes: u64 = 0
+    /// The token behind type arguments that only the line's end tells from a comparison.
+    line_starts: u64 = 0
+    /// The end of the tokens behind the last `<` that would be its type arguments without a `;` or
+    /// comma between them, 0 if there are none.
+    less_end: u64 = 0
+    /// Braces with a pattern's fields around the cursor.
+    patterns: u64 = 0
+    /// The token behind braces in a header that hold only names or nothing. Only a `{` on the same
+    /// line tells those from the body.
+    bare_fields: u64 = 0
+    /// The `{` of a body that would read as fields if it shared a line with what stands before it.
+    body_below: u64 = 0
+    /// The end of braces with names whose separators have to stay, as they tell fields from a body.
+    names_end: u64 = 0
+    /// Width at the end of the last pattern's first alternative, 0 if it has only one.
+    alternative: u64 = 0
+    /// Whether something in this file could read differently once it is laid out. `Formatter.settle` then
+    /// reads the result again.
+    risky: bool = false
+    /// The end of the last run of tokens that may be types, and whether a `>` ends it.
+    run_end: u64 = 0
+    run_closes: bool = false
+    /// What Blood's lookahead decided so far: twice the token's index, plus one for type arguments or
+    /// a pattern's fields.
+    decisions: Vec<u64> = []
+    /// Each `<` that has to start a line because it would open type arguments otherwise.
+    guards: Vec<u64> = []
+    guards_all: bool = false
+    /// Whether the parser stands directly in an `if` condition, by expression depth.
+    condition: u64 = 0
+    /// Whether that condition starts with braces that it tests, which makes more braces fields.
+    prefers_fields: bool = false
+    /// The operator chain of an `if`, `while` or `match` header that the body's `{` still closes.
+    header: Option<Group> = .None
+    /// The line that ends with the body's `{`.
+    line_head: Option<Stretch> = .None
+}
+
+@overflow(wrap)
+pub fn Parser.start(mut p: Parser) {
+    p.odd_at = 0
+    p.pos = 0
+    p.ops.clear()
+    if p.ops.cap() < p.tokens.len() * 2 + 64 {
+        p.ops.reserve(p.tokens.len() * 2 + 64)
+    }
+    p.ops.push(OP_NONE)
+    p.gap = TIGHT
+    p.gap_counted = false
+    p.width = 0
+    p.breaks = 0
+    p.misfits = 0
+    p.nesting = 0
+    p.odd_lines.clear()
+    p.closed.clear()
+    p.marks.clear()
+    p.dots.clear()
+    p.body_width = 0
+    p.base = .Other
+    p.bare_if = 0
+    p.depth = 0
+    p.statement = std.u64.MAX
+    p.quotes = 0
+    p.patterns = 0
+    p.line_starts = 0
+    p.less_end = 0
+    p.risky = false
+    p.run_end = 0
+    p.run_closes = false
+    p.decisions.clear()
+    p.bare_fields = 0
+    p.body_below = 0
+    p.names_end = 0
+    p.alternative = 0
+    p.condition = 0
+    p.prefers_fields = false
+    p.header = .None
+    p.line_head = .None
+}
+
+@inline(always)
+pub fn Parser.kind(p: Parser) -> Kind { p.tokens[p.pos].kind }
+
+/// The kind `ahead` tokens after the current one; `.End` past the end.
+@inline(always)
+@overflow(wrap)
+pub fn Parser.kind_at(p: Parser, ahead: u64) -> Kind {
+    let at = p.pos + ahead
+    if at < p.tokens.len() {
+        p.tokens[at].kind
+    } else {
+        .End
+    }
+}
+
+/// Whether a line break stands before the current token.
+@inline(always)
+pub fn Parser.on_new_line(p: Parser) -> bool { starts_line(p.tokens[p.pos]) }
+
+@inline(always)
+priv fn starts_line(t: Token) -> bool { t.gap > GAP_BLANKS || t.flags & HAS_COMMENT != 0 }
+
+@cold
+pub fn Parser.wrong(p: Parser, reason: str) -> SyntaxError {
+    SyntaxError { at: p.tokens[p.pos].lo, reason: reason.clone() }
+}
+
+/// Groups that closed before this point end their line here at the latest.
+@inline(always)
+@overflow(wrap)
+pub fn Parser.settle(mut p: Parser, last: u64) {
+    if p.closed.len() > 0 {
+        let width = p.width
+        for c in p.closed {
+            set_tail(mut p.ops, c, width, last)
+        }
+        p.closed.clear()
+    }
+}
+
+@inline(always)
+@overflow(wrap)
+priv fn set_tail(mut ops: Vec<u64>, c: Closed, width: u64, last: u64) {
+    let tail = width - c.width
+    if ops[c.op] & OP_MASK != OP_OPEN {
+        // The last alternative of a pattern: what follows it has to fit too.
+        ops[c.op] += std.num.min(tail, TAIL_MAX) << FILL_SHIFT
+        return
+    }
+    let kept = ops[c.op] & ~((TAIL_MAX << TAIL_SHIFT) | GROUP_LAST)
+    ops[c.op] = kept | last | (if tail < TAIL_MAX { tail } else { TAIL_MAX }) << TAIL_SHIFT
+}
+
+/// Whether `a` and `b` would read as another token without the blank that the source has between
+/// them, as `? ?` would, `.. .a` and `3 .14`.
+@inline(never)
+priv fn glues(a: Token, b: Token, after: Kind) -> bool {
+    if a.kind is .Number && b.kind is .Dot { return after is .Number }
+    match a.kind {
+        .Question => b.kind is .Question
+        .Range => b.kind is .Dot | .Assign | .EqEq | .FatArrow
+        .Dot => b.kind is .Dot | .Range | .RangeEq | .Number
+        .Pipe | .OrOr => b.kind is .Pipe | .OrOr | .Assign
+        .Amp | .Lt | .Slash => b.kind == a.kind || b.kind is .Assign
+        .Minus => b.kind is .Gt
+        .Word | .Number => b.kind is .Text | .Char | .Number || b.kind.is_name()
+        _ => false
+    }
+}
+
+/// Counts what the pending gap costs and settles groups if it can break the line.
+@inline(always)
+@overflow(wrap)
+pub fn Parser.count_gap(mut p: Parser) {
+    let t = p.tokens[p.pos]
+    if t.gap.to_u64() != (p.gap >> 4) & 1 {
+        p.misfits += 1
+        if p.gap == TIGHT && p.pos > 0 && glues(p.tokens[p.pos - 1], t, p.kind_at(1)) {
+            p.gap = SPACE
+        }
+        if p.pos == p.line_starts && p.gap < HARD {
+            p.gap = HARD
+        }
+    }
+    let gap = p.gap
+    let space = (gap >> 4) & 1
+    if gap >= SOFT || t.flags & HAS_COMMENT != 0 {
+        p.settle(0)
+        if gap >= HARD || t.flags & HAS_COMMENT != 0 {
+            p.breaks += 1
+            if gap <= SPACE {
+                p.risky = true
+            }
+        }
+    }
+    p.width += space
+}
+
+/// Writes the pending gap on its own, so a group can open after it.
+@inline(always)
+pub fn Parser.flush_gap(mut p: Parser) {
+    if p.gap != TIGHT {
+        p.count_gap()
+        p.ops.push(OP_GAP | p.gap)
+        p.gap = TIGHT
+        p.gap_counted = true
+    }
+}
+
+/// Takes the current token and leaves `TIGHT` as the next gap.
+@inline(always)
+@overflow(wrap)
+pub fn Parser.take(mut p: Parser) {
+    let t = p.tokens[p.pos]
+    if !p.gap_counted {
+        p.count_gap()
+    }
+    p.gap_counted = false
+    p.ops.push(OP_TOKEN | p.gap)
+    p.gap = TIGHT
+    if t.flags & (HAS_COMMENT | ODD) != 0 {
+        p.take_special(t)
+    } else {
+        p.width += (t.hi - t.lo).to_u64()
+    }
+    p.pos += 1
+}
+
+@inline(never)
+@overflow(wrap)
+pub fn Parser.take_special(mut p: Parser, t: Token) {
+    p.misfits += 1
+    if t.flags & ODD == 0 {
+        p.width += (t.hi - t.lo).to_u64()
+        return
+    }
+    let odd = p.odd[p.odd_at]
+    p.odd_at += 1
+    p.width += odd.first.to_u64()
+    if odd.lines {
+        p.settle(0)
+        p.odd_lines.push(p.width)
+        p.width += odd.last.to_u64()
+    }
+}
+
+/// Takes the current token after one space.
+@inline(always)
+pub fn Parser.take_spaced(mut p: Parser) {
+    p.gap = SPACE
+    p.take()
+}
+
+/// Takes the current token and puts one space after it.
+@inline(always)
+pub fn Parser.take_then_space(mut p: Parser) {
+    p.take()
+    p.gap = SPACE
+}
+
+/// Leaves the current token out of the result.
+@overflow(wrap)
+pub fn Parser.drop_token(mut p: Parser) {
+    if p.tokens[p.pos].flags & HAS_COMMENT != 0 {
+        p.breaks += 1
+        p.risky = true
+        p.settle(0)
+    }
+    p.ops.push(OP_DROP)
+    p.misfits += 1
+    p.pos += 1
+}
+
+/// Starts a stretch of tokens that may already look right.
+@inline(always)
+pub fn Parser.begin(mut p: Parser) -> Stretch {
+    p.flush_gap()
+    Stretch { op: p.slot(), token: p.pos, breaks: p.breaks, misfits: p.misfits }
+}
+
+/// Ends the stretch: if the source has it as one line would, the printer can keep it whole.
+/// `tail` counts what follows it on the line.
+@inline(always)
+@overflow(wrap)
+pub fn Parser.end(mut p: Parser, s: Stretch, tail: u64) {
+    if p.misfits != s.misfits || p.breaks != s.breaks || p.pos - s.token < 2 { return }
+    let steps = p.ops.len() - 1 - s.op
+    if steps <= KEEP_MAX {
+        p.ops[s.op] = OP_KEEP
+            | tail << KEEP_TAIL_SHIFT
+            | (p.pos - s.token) << KEEP_TOKENS_SHIFT
+            | steps << KEEP_STEPS_SHIFT
+    }
+}
+
+/// Reserves a step that a chain may later turn into a group, a close or an indent.
+@inline(always)
+@overflow(wrap)
+pub fn Parser.slot(mut p: Parser) -> u64 {
+    p.ops.push(OP_NONE)
+    p.ops.len() - 1
+}
+
+@inline(always)
+@overflow(wrap)
+pub fn Parser.open(mut p: Parser) -> Group {
+    p.flush_gap()
+    p.ops.push(OP_OPEN)
+    Group {
+        op: p.ops.len() - 1
+        width: p.width
+        breaks: p.breaks
+        odd_lines: p.odd_lines.len()
+    }
+}
+
+@inline(always)
+pub fn Parser.close(mut p: Parser, g: Group) { p.close_with(g, DEDENT, 0, 0) }
+
+/// Closes `g`. `shift` may also undo its indent. With `GROUP_HUG` in `flags`, `head` is the width
+/// up to where the last item can break on its own.
+@inline(always)
+@overflow(wrap)
+pub fn Parser.close_with(mut p: Parser, g: Group, shift: u64, flags: u64, head: u64) {
+    p.ops.push(OP_SHIFT | CLOSE | shift)
+    p.seal(g, flags, head)
+}
+
+/// Writes what is known about a finished group into its opening step.
+@inline(always)
+@overflow(wrap)
+pub fn Parser.seal(mut p: Parser, g: Group, flags: u64, head: u64) {
+    let end = if p.odd_lines.len() > g.odd_lines { p.odd_lines[g.odd_lines] } else { p.width }
+    let flat = end - g.width
+    let step = OP_OPEN | flags
+    if p.breaks != g.breaks || flat > FLAT_MAX {
+        step |= GROUP_HARD
+    } else {
+        step |= flat << FLAT_SHIFT
+    }
+    if flags & GROUP_HUG != 0 {
+        step |= (if head < HEAD_MAX { head } else { HEAD_MAX }) << HEAD_SHIFT
+    }
+    p.ops[g.op] = step
+    p.closed.push(Closed { op: g.op, width: p.width })
+}
+
+/// Notes how wide the item is that a `FILL` gap at step `op` leads to.
+@inline(always)
+@overflow(wrap)
+pub fn Parser.set_fill(mut p: Parser, op: u64, width: u64) { p.ops[op] |= (p.width - width) << FILL_SHIFT }
+
+/// The pending gap is the one before a group's closing bracket.
+@inline(always)
+pub fn Parser.gap_before_close(mut p: Parser, gap: u64) {
+    p.settle(GROUP_LAST)
+    p.gap = gap
+}
+
+/// A comma between or after items; `style` says where it is written.
+@inline(always)
+@overflow(wrap)
+pub fn Parser.comma(mut p: Parser, style: u64) {
+    let step = OP_COMMA | style
+    if p.kind() is .Comma {
+        if p.tokens[p.pos].flags & HAS_COMMENT != 0 {
+            p.breaks += 1
+            p.risky = true
+            p.settle(0)
+        }
+        step |= COMMA_WRITTEN
+        if style & COMMA_FLAT == 0 || !p.tokens[p.pos].touches() {
+            p.misfits += 1
+        }
+        p.pos += 1
+    } else if style == 0 {
+        return
+    } else if style & COMMA_FLAT != 0 {
+        p.misfits += 1
+    }
+    if style & COMMA_FLAT != 0 {
+        p.line_starts = 0
+        p.width += 1
+    } else if style & COMMA_BROKEN != 0 {
+        // Only a broken group writes this comma, right after the last item.
+        p.width += 1
+        p.settle(GROUP_LAST)
+        p.width -= 1
+    }
+    p.ops.push(step)
+}

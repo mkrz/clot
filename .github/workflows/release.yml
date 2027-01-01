@@ -1,0 +1,65 @@
+name: Release
+
+# Pushing a tag like v0.1.0 builds and tests a binary on every system, then publishes them all.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: ${{ matrix.target }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    strategy:
+      matrix:
+        include:
+          - { target: linux-x86_64, runner: ubuntu-24.04, cpu: x86-64-v3 }
+          - { target: linux-arm64, runner: ubuntu-24.04-arm, cpu: generic }
+          - { target: macos-arm64, runner: macos-15, cpu: apple-m1 }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Blood
+        run: tools/install-blood.sh
+      - run: blood pkg fetch
+      - run: blood test
+      - name: Build
+        env:
+          BLOOD_CPU: ${{ matrix.cpu }}
+        run: blood build --release -o target/clot
+      - name: The binary works and has the tag's version
+        run: |
+          test "$(target/clot --version)" = "clot ${GITHUB_REF_NAME#v}"
+          target/clot --check
+      - name: Pack
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          mkdir dist
+          cp target/clot LICENSE README.md THIRD-PARTY-NOTICES.md dist
+          tar -czf "clot-$TARGET.tar.gz" -C dist .
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: clot-${{ matrix.target }}
+          path: clot-${{ matrix.target }}.tar.gz
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          merge-multiple: true
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sha256sum clot-*.tar.gz > SHA256SUMS.txt
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --generate-notes clot-*.tar.gz SHA256SUMS.txt

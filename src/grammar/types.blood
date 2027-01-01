@@ -1,0 +1,379 @@
+/// Types. They never break across lines.
+namespace clot
+
+priv const MAX_DEPTH: u64 = 128
+
+priv const ALWAYS: u64 = COMMA_FLAT | COMMA_BROKEN
+
+@inline(always)
+@overflow(wrap)
+pub fn Parser.enter(mut p: Parser) fails { SyntaxError } {
+    if p.depth >= MAX_DEPTH { fail p.wrong("this code is nested too deeply") }
+    p.depth += 1
+}
+
+@inline(always)
+@overflow(wrap)
+pub fn Parser.leave(mut p: Parser) { p.depth -= 1 }
+
+@inline(always)
+pub fn Parser.expect(mut p: Parser, kind: Kind, name: str) fails { SyntaxError } {
+    if p.kind() != kind { fail p.expected(name) }
+    p.take()
+}
+
+@cold
+pub fn Parser.expected(p: Parser, name: str) -> SyntaxError {
+    let found = if p.kind() is .End { "the file ends here" } else { "something else is here" }
+    SyntaxError { at: p.tokens[p.pos].lo, reason: "expected $name, but $found" }
+}
+
+@inline(always)
+pub fn Parser.name(mut p: Parser) fails { SyntaxError } {
+    if !p.kind().is_name() { fail p.expected("a name") }
+    p.take()
+}
+
+/// `a.b.c`, starting at a name.
+pub fn Parser.path(mut p: Parser) fails { SyntaxError } {
+    p.name()?
+    while p.kind() is .Dot {
+        p.take()
+        if !p.kind().is_member() { fail p.expected("a name after `.`") }
+        p.take()
+    }
+}
+
+pub fn Parser.typ(mut p: Parser) fails { SyntaxError } {
+    p.enter()?
+    let takes_arrow = true
+    if p.kind() is .View && p.view_opens_type() {
+        while p.kind() is .View && p.view_opens_type() {
+            p.take_then_space()
+        }
+    }
+    match p.kind() {
+        .LParen => takes_arrow = p.paren_type()?
+        .Fn => {
+            p.take()
+            p.type_list(.LParen, .RParen)?
+            if p.kind() is .Arrow {
+                p.result_type()?
+            }
+            takes_arrow = false
+        }
+        .OrOr | .Pipe => {
+            if p.kind() is .OrOr {
+                p.take()
+            } else {
+                p.type_list(.Pipe, .Pipe)?
+            }
+            if p.kind() is .Arrow {
+                p.result_type()?
+            }
+            p.closure_type_end()?
+            takes_arrow = false
+        }
+        .LBracket => {
+            p.take()
+            p.typ()?
+            if p.kind() is .Semi {
+                p.take_then_space()
+                p.expect(.Number, "the array's length")?
+            }
+            p.expect(.RBracket, "`]`")?
+        }
+        .Dollar => p.splice()?
+        .Dyn if p.kind_at(1).is_name() || p.kind_at(1) is .SelfType => {
+            p.take_then_space()
+            p.type_path()?
+        }
+        _ => p.type_path()?
+    }
+    if takes_arrow && p.kind() is .Arrow {
+        p.result_type()?
+        p.closure_type_end()?
+    }
+    p.leave()
+}
+
+/// ` -> T`.
+pub fn Parser.result_type(mut p: Parser) fails { SyntaxError } {
+    p.take_spaced()
+    p.gap = SPACE
+    p.typ()?
+}
+
+/// A closure type's `from { a }` and `fails E`.
+pub fn Parser.closure_type_end(mut p: Parser) fails { SyntaxError } {
+    if p.kind() is .From && p.kind_at(1) is .LBrace {
+        p.take_spaced()
+        p.gap = SPACE
+        p.brace_names()?
+    }
+    if p.kind() is .Fails && p.kind_at(1) is .Word {
+        p.take_spaced()
+        p.take_spaced()
+    }
+}
+
+/// Whether `view` starts `view T` here and isn't itself the type's name.
+pub fn Parser.view_opens_type(p: Parser) -> bool { view_opens(p.tokens, p.pos) }
+
+priv fn view_opens(tokens: [Token], at: u64) -> bool {
+    let next = tokens[at + 1]
+    if starts_line(next) || next.kind is .From | .Needs | .Fails | .Where | .In | .Is | .As | .Catch { return false }
+    next.kind.is_name() || next.kind is .SelfType | .Fn | .LParen | .LBracket | .Pipe | .OrOr | .Dollar
+}
+
+pub fn Parser.type_path(mut p: Parser) fails { SyntaxError } {
+    if p.kind() is .SelfType {
+        p.take()
+        return
+    }
+    p.path()?
+    if p.kind() is .Pin {
+        p.take()
+    }
+    if p.kind() is .Lt {
+        p.type_args()?
+    }
+}
+
+/// `<A, B>` after a name.
+pub fn Parser.type_args(mut p: Parser) fails { SyntaxError } { p.type_list(.Lt, .Gt)? }
+
+/// A bracketed list of types with optional `mut`, `move` or a number (`simd<u8, 16>`).
+pub fn Parser.type_list(mut p: Parser, open: Kind, close: Kind) fails { SyntaxError } {
+    p.expect(open, "a list of types")?
+    while p.kind() != close {
+        if p.kind() is .Mut | .Move {
+            p.take_then_space()
+        }
+        if p.kind() is .Number {
+            p.take()
+        } else {
+            p.typ()?
+        }
+        p.list_step(close)?
+    }
+    p.gap = if close is .Pipe { p.gap_before_pipe() } else { TIGHT }
+    p.take()
+}
+
+/// The gap before a closing `|`: behind another one, both would read as `||`.
+@overflow(wrap)
+pub fn Parser.gap_before_pipe(p: Parser) -> u64 {
+    let last = if p.tokens[p.pos - 1].kind is .Comma { p.pos - 2 } else { p.pos - 1 }
+    if last > 0 && p.tokens[last].kind is .Pipe | .OrOr { SPACE } else { TIGHT }
+}
+
+/// After an item of a list that stays on one line: a comma, or nothing before `close`.
+pub fn Parser.list_step(mut p: Parser, close: Kind) fails { SyntaxError } {
+    let at_comma = p.kind() is .Comma
+    if p.kind() == close || (at_comma && p.kind_at(1) == close) {
+        p.comma(0)
+        return
+    }
+    if !at_comma && !p.on_new_line() { fail p.expected("`,`") }
+    p.comma(ALWAYS)
+    p.gap = SPACE
+}
+
+/// `()`, `(A)`, `(A, B)` or `(A, B) -> C`; whether a plain `->` may still follow.
+@overflow(wrap)
+pub fn Parser.paren_type(mut p: Parser) -> bool fails { SyntaxError } {
+    let end = p.pairs[p.pos].to_u64()
+    if p.tokens[end + 1].kind is .Arrow {
+        p.type_list(.LParen, .RParen)?
+        p.result_type()?
+        p.closure_type_end()?
+        return false
+    }
+    p.take()
+    let count: u64 = 0
+    while !(p.kind() is .RParen) {
+        p.typ()?
+        count += 1
+        if count == 1 && p.kind() is .Comma && p.kind_at(1) is .RParen {
+            p.comma(ALWAYS)
+        } else {
+            p.list_step(.RParen)?
+        }
+    }
+    p.gap = TIGHT
+    p.take()
+    true
+}
+
+/// `{ a, b }` on one line.
+pub fn Parser.brace_names(mut p: Parser) fails { SyntaxError } {
+    p.expect(.LBrace, "`{`")?
+    if p.kind() is .RBrace {
+        p.take()
+        return
+    }
+    p.gap = SPACE
+    while !(p.kind() is .RBrace) {
+        p.path()?
+        p.list_step(.RBrace)?
+    }
+    p.take_spaced()
+}
+
+/// `$name` or `$(expr)` in a quote.
+pub fn Parser.splice(mut p: Parser) fails { SyntaxError } {
+    p.expect(.Dollar, "`$$`")?
+    if p.kind() is .LParen {
+        let quotes = p.quotes
+        p.quotes = 0
+        p.parens()?
+        p.quotes = quotes
+    } else {
+        p.name()?
+    }
+}
+
+// Lookahead. These read tokens and write nothing; 0 means "no type here". They take everything that
+// Blood does and a little more, so they can say that something is no type but not that it is one.
+// With `values` the tokens are an expression that may look like types once clot has laid it out.
+
+/// The index after the type at `at`, or 0.
+@overflow(wrap)
+priv fn skip_type(tokens: [Token], pairs: [u32], at: u64, depth: u64, values: bool) -> u64 {
+    if depth > MAX_DEPTH { return 0 }
+    let i = at
+    while tokens[i].kind is .View && view_opens(tokens, i) {
+        i += 1
+    }
+    match tokens[i].kind {
+        // A closure's body follows on the same line.
+        .OrOr | .Pipe if values => return 0
+        .LParen => {
+            let end = pairs[i].to_u64()
+            let inner = i + 1
+            while inner < end {
+                if tokens[inner].kind is .Mut | .Move {
+                    inner += 1
+                }
+                inner = skip_type(tokens, pairs, inner, depth + 1, values)
+                if inner == 0 || inner > end { return 0 }
+                if tokens[inner].kind is .Comma {
+                    inner += 1
+                } else if inner != end && !starts_item(tokens, inner, values) {
+                    return 0
+                }
+            }
+            i = end + 1
+        }
+        .Fn => {
+            if !(tokens[i + 1].kind is .LParen) { return 0 }
+            i = pairs[i + 1].to_u64() + 1
+        }
+        .OrOr => i += 1
+        .Pipe => {
+            i += 1
+            while !(tokens[i].kind is .Pipe) {
+                if tokens[i].kind is .Mut | .Move {
+                    i += 1
+                }
+                i = skip_type(tokens, pairs, i, depth + 1, false)
+                if i == 0 { return 0 }
+                if tokens[i].kind is .Comma {
+                    i += 1
+                } else if !(tokens[i].kind is .Pipe) {
+                    return 0
+                }
+            }
+            i += 1
+        }
+        .LBracket => {
+            let end = pairs[i].to_u64()
+            i = skip_type(tokens, pairs, i + 1, depth + 1, values)
+            if i == 0 { return 0 }
+            if tokens[i].kind is .Semi {
+                i += 2
+            } else if values && tokens[i].kind is .Comma {
+                // A list, which would be a type without this comma.
+                i += 1
+            }
+            if i != end { return 0 }
+            i = end + 1
+        }
+        .Dollar => i = if tokens[i + 1].kind is .LParen { pairs[i + 1].to_u64() + 1 } else { i + 2 }
+        .SelfType => i += 1
+        _ => {
+            if !values && tokens[i].kind is .Dyn && (tokens[i + 1].kind.is_name() || tokens[i + 1].kind is .SelfType) {
+                i += 1
+            }
+            if !tokens[i].kind.is_name() && !(tokens[i].kind is .SelfType) { return 0 }
+            if values && tokens[i].kind is .Assert && !(tokens[i - 1].kind is .Is) {
+                // It takes its operand even from the next line, and clot moves that up unless a
+                // comment stands before it.
+                let next = tokens[i + 1]
+                let operand = next.kind.is_name() || next.kind is .LParen | .LBracket | .SelfType | .Dollar
+                if operand && next.flags & HAS_COMMENT == 0 { return 0 }
+            }
+            i += 1
+            while tokens[i].kind is .Dot {
+                if !tokens[i + 1].kind.is_member() { return 0 }
+                // `[a, .B]` on two lines, which gets its comma.
+                if values
+                    && depth > 0
+                    && starts_line(tokens[i])
+                    && tokens[i + 1].names_variant()
+                    && !(tokens[i - 1].kind is .Is)
+                {
+                    return 0
+                }
+                i += 2
+            }
+            if tokens[i].kind is .Lt {
+                i = skip_type_args(tokens, pairs, i, depth + 1)
+                if i == 0 { return 0 }
+            }
+        }
+    }
+    if tokens[i].kind is .Arrow {
+        i = skip_type(tokens, pairs, i + 1, depth + 1, false)
+        if i == 0 { return 0 }
+    }
+    // Among values, `from` and `fails` are names of their own.
+    if values { return i }
+    if tokens[i].kind is .From && tokens[i + 1].kind is .LBrace {
+        i = pairs[i + 1].to_u64() + 1
+    }
+    if tokens[i].kind is .Fails && tokens[i + 1].kind is .Word {
+        i += 2
+    }
+    i
+}
+
+/// The index after the `>` that closes the `<` at `at`, or 0.
+@overflow(wrap)
+priv fn skip_type_args(tokens: [Token], pairs: [u32], at: u64, depth: u64) -> u64 {
+    let i = at + 1
+    if tokens[i].kind is .Gt { return i + 1 }
+    loop {
+        // Only `simd<u8, 16>` has a number among its types, always as the last one. In
+        // `simd < 3` a value named `simd` is compared.
+        if tokens[i].kind is .Number
+            && tokens[at - 1].kind is .Simd
+            && tokens[i - 1].kind is .Comma
+            && tokens[i + 1].kind is .Gt | .Comma
+        {
+            i += 1
+        } else {
+            i = skip_type(tokens, pairs, i, depth, false)
+            if i == 0 { return 0 }
+        }
+        let k = tokens[i].kind
+        if k is .Gt { return i + 1 }
+        if k is .Comma {
+            i += 1
+            if tokens[i].kind is .Gt { return i + 1 }
+        } else if !starts_line(tokens[i]) {
+            return 0
+        }
+    }
+}

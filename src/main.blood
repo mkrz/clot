@@ -1,0 +1,183 @@
+/// `clot`: formats Blood code.
+namespace clot
+
+pub fn main() -> u8 {
+    provide { std.sys.SystemFs, std.sys.SystemStdio, std.sys.SystemEnv, std.tasks.PoolTasks } {
+        run(std.os.args())
+    }
+}
+
+/// Runs one command line and returns the exit code.
+pub fn run(args: [str]) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.tasks.Tasks } {
+    let options = Options.parse(args) catch {
+        UsageError { reason } => {
+            std.sys.Stdio.eprintln("clot: $reason")
+            return 2
+        }
+    }
+    match options.action {
+        .Help => say(HELP)
+        .Version => say("clot $VERSION\n")
+        .Init => init()
+        .Stdin => format_stdin(options)
+        .Check | .Format => format_files(options)
+    }
+}
+
+/// Writes to standard output. A closed pipe is no error.
+priv fn say(text: str) -> u8 needs { std.sys.Stdio } {
+    try {
+        let _ = std.sys.Stdio.write_out_or_broken_pipe(text)?
+        0
+    } catch { std.sys.IoError { .. } => 2 }
+}
+
+priv fn init() -> u8 needs { std.sys.Fs, std.sys.Stdio } {
+    try {
+        let name = write_first_config()?
+        say("wrote $name\n")
+    } catch {
+        ConfigError { reason } => complain(reason)
+        std.sys.IoError { path, kind } => complain("can't write $path: $kind")
+    }
+}
+
+priv fn complain(reason: str) -> u8 needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln("clot: $reason")
+    2
+}
+
+priv fn format_stdin(options: Options) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
+    let source = std.sys.Stdio.read_all_bytes(MAX_SIZE) catch {
+        std.sys.IoError { .. } => return complain("can't read standard input")
+    }
+    let style = folder_style(options.config) catch { ConfigError { reason } => return complain(reason) }
+    let f = Formatter.new()
+    let changed = f.format(mut source, style, options.check_stdin) catch {
+        SyntaxError { at, reason } => {
+            std.sys.Stdio.eprintln(describe("<stdin>", source, SyntaxError { at, reason }))
+            return 2
+        }
+    }
+    if options.check_stdin { return if changed { 1 } else { 0 } }
+    try {
+        std.sys.Stdio.write_out(if changed { f.result() } else { source.view_of() })?
+        0
+    } catch { std.sys.IoError { .. } => 2 }
+}
+
+/// What happened to one file.
+@derive(Copy, Eq)
+priv enum Fate {
+    Unchanged
+    Changed
+    Failed
+}
+
+/// One worker's results: the index of each file it took and its fate.
+priv struct Shift {
+    fates: Vec<(u64, Fate)> = []
+    complaints: Vec<(u64, str)> = []
+}
+
+priv fn format_files(options: Options) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.tasks.Tasks } {
+    let start = std.perf.now_ns()
+    let targets = find_targets(options.paths, options.config)
+    for problem in targets.problems {
+        let _ = complain(problem)
+    }
+    for problem in targets.bad_configs {
+        let _ = complain(problem)
+    }
+    if !targets.bad_configs.is_empty() { return 2 }
+    if targets.files.is_empty() { return if targets.problems.is_empty() { complain("no Blood files here") } else { 2 } }
+    let check = options.action is .Check
+    let next = std.sync.Atomic.new<u64>(0)
+    // A thread is only worth its start for a few files.
+    let wanted = if options.threads > 0 { options.threads } else { std.tasks.Tasks.width() }
+    let workers = std.num.min(wanted, targets.files.len() / 4 + 1)
+    let shifts = std.tasks.run_workers(workers) { _ => work(targets, next, check) }
+
+    let summary = Summary {
+        check
+        files: targets.files.len()
+        failed: targets.problems.len()
+    }
+    let fates: Vec<Fate> = Vec.filled(targets.files.len(), .Unchanged)
+    let complaints: Vec<(u64, str)> = []
+    for shift in shifts {
+        for (index, fate) in shift.fates {
+            fates[index] = fate
+        }
+        complaints.append_cloned(shift.complaints)
+    }
+    complaints.sort_by { a, b => a.0.cmp(b.0) }
+    for (_, complaint) in complaints {
+        std.sys.Stdio.eprintln(complaint)
+    }
+    for i in 0..fates.len() {
+        match fates[i] {
+            .Changed => summary.changed.push(targets.files[i].path.clone())
+            .Failed => summary.failed += 1
+            .Unchanged => {}
+        }
+    }
+    summary.nanoseconds = std.perf.now_ns() - start
+    let _ = say(summary.text(Voice.of_terminal()))
+    summary.exit_code()
+}
+
+/// Takes files until none are left.
+priv fn work(targets: Targets, next: std.sync.Atomic<u64>, check: bool) -> Shift needs { std.sys.Fs } {
+    let shift = Shift {}
+    let f = Formatter.new()
+    let source = std.bytes.Bytes.new()
+    loop {
+        let index = next.fetch_add(1, .Relaxed)
+        if index >= targets.files.len() { return shift }
+        let target = targets.files[index]
+        let fate: Fate = try {
+            format_one(mut f, mut source, target.path, targets.configs[target.config].style, check)?
+        } catch {
+            SyntaxError { at, reason } => {
+                shift.complaints.push((index, describe(target.path, source, SyntaxError { at, reason })))
+                .Failed
+            }
+            std.sys.IoError { kind, .. } => {
+                shift.complaints.push((index, "${target.path}: $kind"))
+                .Failed
+            }
+        }
+        shift.fates.push((index, fate))
+    }
+}
+
+priv fn format_one(mut f: Formatter, mut source: std.bytes.Bytes, path: str, style: Style, check: bool) -> Fate needs { std.sys.Fs } fails { SyntaxError, std.sys.IoError } {
+    source.clear()
+    std.sys.Fs.read_into(path, mut source)?
+    if !f.format(mut source, style, check)? { return .Unchanged }
+    if !check {
+        replace_file(path, f.result())?
+    }
+    .Changed
+}
+
+/// Swaps in the new text in one step, so a crash or a full disk never leaves half a file. Links
+/// stay links and the file keeps its permissions. A file that is read-only stays as it is.
+priv fn replace_file(path: str, text: [u8]) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let real = std.sys.Fs.resolve(path)?
+    let mode = std.sys.Fs.stat(real)?.mode.to_u32()
+    // The swap below only needs a writable folder, so ask for the file itself first.
+    std.sys.Fs.close_quiet(std.sys.Fs.open(real, .WriteOnly)?)
+    let (draft, fd) = std.sys.AtomicFile.into_parts(std.sys.AtomicFile.create(real, 0o600)?)
+    errdefer std.sys.Fs.remove_os(draft) ?? ()
+    {
+        defer std.sys.Fs.close_quiet(move fd)
+        std.sys.Fs.write_all(fd, text)?
+        // Only real files have permissions; in memory there is nothing to keep.
+        if mode != 0 {
+            std.sys.set_file_mode(fd, mode)?
+        }
+    }
+    std.sys.Fs.rename_os(draft, std.path.OsPath.from_str(real))?
+}
