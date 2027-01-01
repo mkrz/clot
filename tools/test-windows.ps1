@@ -34,6 +34,8 @@ $tabs = "fn a() {`n`tb()`n`tc()`n}`n"
 $spaces = "fn a() {`n    b()`n    c()`n}`n"
 
 try {
+    $needs = [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes($clot)) -match '(?i)vcruntime\d+\.dll'
+    Same 'starts without the Visual C++ runtime' $needs $false
     Put 'above\clot.blood' "Clot { use_tabs: true }`n"
     Put 'above\in\deep\a.blood'
     Same 'config above: run' (Clot 'above\in' @()) '0|1 file clotted.'
