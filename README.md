@@ -34,7 +34,7 @@ curl -fsSL https://raw.githubusercontent.com/mkrz/clot/main/install.sh | sh
 
 Prebuilt binaries are published on [GitHub Releases](https://github.com/mkrz/clot/releases) for:
 
-- **Linux x86-64** — requires glibc 2.34 or newer and an `x86-64-v3` CPU (including AVX2)
+- **Linux x86-64** — requires glibc 2.36 or newer and an `x86-64-v3` CPU (including AVX2)
 - **macOS Apple silicon** (`arm64`) — requires macOS 15 or newer
 
 ### Build from source
